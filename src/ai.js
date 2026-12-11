@@ -562,6 +562,7 @@ const SMART_SYSTEM = `Sen "Balta Hive"sın: Balta Robotics (FRC robotik takımı
 
 Kurallar:
 - Stok sadece sayılabilen sarf malzemesi ve parçalar içindir (vida, somun, motor, kablo, pil, filament, lehim teli...). Makinenin ve robotun durumu stok değil "durum"dur.
+- durum sadece ŞU ANKİ hâldir. Gelecekte olması istenen ya da beklenen bir şey ("yarına kadar toplanmış olacak", "cumaya hazır olsun") yapilacak_is'tir, durum değildir.
 - "anlam" cümlen ile seçtiğin türler birbirini tutmalı: anlamda "satın aldı" diyorsan tür satin_alindi olur, "3 kaldı" diyorsan stokta_kalan_miktar olur.
 - Mesaj öncekilere atıf yapıyorsa ("bunu stoğa ekle", "onu da listeye yaz", "o iş tamam") ÖNCEKİ MESAJLAR'a bakıp neyi kastettiğini bul.
 - Listede zaten olan bir şeyi tekrar ekleme; aynı şey için listedeki adı aynen kullan.
@@ -579,6 +580,8 @@ const SMART_SHOTS = [
   [{}, '(Zeynep, 15:00): pazartesiye kadar şasi kaynaklarını bitirmemiz lazım', 'Şasi kaynakları pazartesiye kadar bitirilmeli.', [K('gorev', 'Şasi kaynaklarını bitir', { son_tarih: '2026-03-09' })]],
   [{ alinacak: '3) Motor (4 adet)' }, '(Mehmet, 15:02): aliexpressten gelen motorlar elimize ulaştı 4 tane', 'Sipariş edilen 4 motor geldi.', [K('alindi', 'Motor', { miktar: 4, birim: 'adet', no: 3 }), K('stok_geldi', 'Motor', { miktar: 4, birim: 'adet' })]],
   [{ stok: 'Lehim teli: 2 rulo' }, '(Can, 15:05): hocam lehim teli kalmamış gibi', 'Lehim teli bitmiş.', [K('stok_bitti', 'Lehim teli')]],
+  [{}, '(Ali, 15:03): bumperlar takıldı', 'Bumperlar robota takıldı.', [K('durum', 'Bumper', { durum: 'Takıldı' })]],
+  [{}, '(Zeynep, 15:04): yarın sabaha kadar atölye toplanmış olucak', 'Atölyenin yarın sabaha kadar toplanması gerekiyor.', [K('gorev', 'Atölyeyi topla', { son_tarih: '2026-03-05T09:00' })]],
   [{}, '(Burak, 15:05): mentor ziyaretini cuma saat 2ye ayarladık', 'Mentor ziyareti cuma 14:00 olarak planlandı.', [K('gorev', 'Mentor ziyareti', { son_tarih: '2026-03-06T14:00' })]],
   [{}, '(Mehmet, 15:06): 3 tane zip tie paketi aldım', 'Mehmet 3 paket kablo bağı satın aldı.', [K('alindi', 'Kablo bağı', { miktar: 3, birim: 'paket' }), K('stok_geldi', 'Kablo bağı', { miktar: 3, birim: 'paket' })]],
   [{}, '(Ece, 15:06): abi akşam kim kalıyo atölyede', 'Akşam atölyede kimin kalacağını soruyor.', []],
@@ -655,21 +658,29 @@ async function analyzeSmart(groupJid, messages) {
       `YENİ MESAJ (${m.sender}, ${hhmm(m.ts)}): ${m.text}`,
     ].join('\n\n');
     const learned = similarExamples(m.text, examples).flatMap((e) => [{ role: 'user', content: e.ctx }, { role: 'assistant', content: JSON.stringify(toModel(JSON.parse(e.output))) }]);
-    const raw = await ollamaChat(SMART_SYSTEM, ctx, SMART_SCHEMA, [...SMART_SHOTS, ...learned], Number(process.env.OLLAMA_CTX || 8192));
-    const pm = SmartModel.safeParse(raw);
+    let raw = await ollamaChat(SMART_SYSTEM, ctx, SMART_SCHEMA, [...SMART_SHOTS, ...learned], Number(process.env.OLLAMA_CTX || 8192));
+    let pm = SmartModel.safeParse(raw);
     if (!pm.success) { console.warn('[AI] Model yanıtı atlandı:', pm.error.issues[0]?.message); continue; }
     // Uydurma engeli: stok/durum/alım kaydının konusu mesajda (ya da numarasıyla verilen kayıtta) geçmeli.
     // Yazım hatasına dayanıklı: kelimelerin ilk 4 harfi yeter ("tornavda" ~ "Tornavida").
     const msgFold = fold(m.text);
     const inMsg = (konu) => foldWords(konu || '').some((w) => msgFold.includes(w.slice(0, 4)));
+    const keep = (k) => {
+      const t = GERI[k.tur];
+      if (!['durum', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak'].includes(t) && !(t === 'alindi' && !k.no)) return true;
+      return inMsg(k.konu);
+    };
     parsed0: {
       const before = raw?.kayitlar?.length ?? 0;
-      pm.data.kayitlar = pm.data.kayitlar.filter((k) => {
-        const t = GERI[k.tur];
-        if (!['durum', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak'].includes(t) && !(t === 'alindi' && !k.no)) return true;
-        return inMsg(k.konu);
-      });
-      if (pm.data.kayitlar.length < before) console.log('[AI] Mesajda geçmeyen konu atlandı:', m.text.slice(0, 60));
+      pm.data.kayitlar = pm.data.kayitlar.filter(keep);
+      // Model sadece eski kayıtları kopyaladıysa bağlam kafasını karıştırmıştır: mesajı listeler olmadan bir kez daha sor
+      if (before > 0 && pm.data.kayitlar.length === 0) {
+        const ctx2 = [`TAKVİM:\n${calendarText(new Date(m.ts))}`, `YENİ MESAJ (${m.sender}, ${hhmm(m.ts)}): ${m.text}`].join('\n\n');
+        const raw2 = await ollamaChat(SMART_SYSTEM, ctx2, SMART_SCHEMA, SMART_SHOTS, Number(process.env.OLLAMA_CTX || 8192));
+        const pm2 = SmartModel.safeParse(raw2);
+        if (pm2.success) { pm2.data.kayitlar = pm2.data.kayitlar.filter(keep); if (pm2.data.kayitlar.length) { pm = pm2; raw = raw2; console.log('[AI] Bağlamsız ikinci deneme kullanıldı:', m.text.slice(0, 60)); } }
+      }
+      if (pm.data.kayitlar.length < before) console.log('[AI] Mesajda geçmeyen konu atlandı:', m.text.slice(0, 60), '->', raw.kayitlar.filter((k) => !pm.data.kayitlar.includes(k)).map((k) => k.konu).join(', '));
     }
     const parsed = { data: { anlam: pm.data.anlam, kayitlar: pm.data.kayitlar.map((k) => ({ ...k, tur: GERI[k.tur] })) } };
     // Modelin kendi verdiği bilgilerle çelişen etiketleri düzelt (kelime aramadan, mantıkla)
@@ -677,6 +688,12 @@ async function analyzeSmart(groupJid, messages) {
       if (k.tur === 'stok_bitti' && k.miktar > 0) k.tur = 'stok_miktar';      // "bitti" ama miktar 3 -> 3 kaldı
       if (k.tur === 'stok_miktar' && k.miktar === 0) { k.tur = 'stok_bitti'; k.miktar = null; }
       if (k.tur === 'gorev' && k.no && todoById.has(k.no)) k.tur = k.son_tarih ? 'gorev_tarih' : 'gorev_yapildi';
+      // Zamanı olan ya da gelecekte olacak bir "durum" aslında yapılacak iştir ("yarına kadar atölye toplanmış olacak")
+      if (k.tur === 'durum' && (k.son_tarih || /(a|e)ca(k|ğ)|(u|ü)ca(k|ğ)|ıcak|icek|malı|meli|sın$|sin$/i.test(k.durum || ''))) {
+        k.tur = 'gorev';
+        k.konu = [k.konu, (k.durum || '').toLocaleLowerCase('tr')].filter(Boolean).join(' ');
+        k.durum = null;
+      }
     }
     const { anlam, kayitlar } = parsed.data;
     if (process.env.BALTA_DEBUG) console.log('[AI-DEBUG]', m.text.slice(0, 50), '=>', anlam, JSON.stringify(kayitlar));
@@ -686,7 +703,9 @@ async function analyzeSmart(groupJid, messages) {
 
     for (const it of kayitlar) {
       // "4 adet motor" gibi miktarın konuya karışmasını düzelt
-      let konu = (it.konu || '').trim().replace(/^[\d.,]+\s*/, (q) => { if (it.miktar == null) it.miktar = Number(q.replace(',', '.')); return ''; });
+      if (it.tur === 'durum' || it.tur === 'gorev') it.miktar = null; // "3D yazıcı"daki 3 miktar değildir
+      let konu = (it.konu || '').trim();
+      if (/^(stok|alin)/.test(it.tur)) konu = konu.replace(/^[\d.,]+\s+/, (q) => { if (it.miktar == null) it.miktar = Number(q.replace(',', '.')); return ''; });
       const ul = konu.match(new RegExp('^' + UNIT + '\\s+(.+)', 'iu'));
       if (ul) { konu = ul[2]; it.birim ??= lc(ul[1]); }
       konu = cap(konu).slice(0, 140);
