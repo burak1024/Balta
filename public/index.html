@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Balta Robotics · Takip</title>
+<title>Balta Hive · Balta Robotics</title>
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <meta name="theme-color" content="#010101">
@@ -25,6 +25,21 @@
   section { border-top:2px solid var(--line); }
   #acil { border-top-color:var(--red); }
   #todos, #alinacak { border-top-color:var(--accent); }
+  /* Rütbeler */
+  #me { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap; }
+  #me b { color:var(--accent); }
+  body.ro main .x, body.ro main .row .btn, body.ro .todo-add, body.ro .adm-only { display:none !important; }
+  body.ro .chk, body.ro .grp input { pointer-events:none; opacity:.45; }
+  .yetki-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width: 900px) { .yetki-grid { grid-template-columns:1fr; } }
+  .yetki-grid section h3 { margin:14px 0 4px; font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.6px; }
+  .yetki-grid form { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .yetki-grid input, .yetki-grid select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; }
+  .yetki-grid input { flex:1; min-width:120px; }
+  .role-tag { display:inline-block; font-size:12px; font-weight:700; padding:1px 7px; border-radius:10px; background:rgba(203,142,0,.18); color:var(--accent); }
+  .role-tag.izleyici { background:var(--line); color:var(--muted); }
+  .hint { color:var(--muted); font-size:13px; margin:4px 0 8px; }
+  .hint code { background:var(--bg); padding:1px 5px; border-radius:4px; color:var(--text); }
   header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
   header h1 { margin:0; font-size:20px; letter-spacing:.5px; }
   header h1 span { color:var(--accent); }
@@ -104,7 +119,8 @@
   body.kiosk nav button.on { background:var(--accent); color:#1a1a1a; border-color:var(--accent); }
   body.kiosk nav button.on .badge { background:#1a1a1a; color:#fff; }
   /* Pi ekranında sadece Panel, Alınacak ve Gruplar: mesajlar ve günlük bilgisayardan izlenir */
-  body.kiosk nav button[data-t="mesaj"], body.kiosk nav button[data-t="gunluk"] { display:none; }
+  body.kiosk nav button[data-t="mesaj"], body.kiosk nav button[data-t="gunluk"], body.kiosk nav button[data-t="yetki"] { display:none; }
+  body.kiosk #me { display:none; }
   body.kiosk nav .l { display:none; }
   body.kiosk nav .s { display:inline; }
   body.kiosk main { flex:1; min-height:0; padding:6px; max-width:none; width:100%; margin:0; overflow-y:auto; }
@@ -147,7 +163,8 @@
 </head>
 <body>
 <header>
-  <h1 class="brand" title="Balta Robotics"><img class="axe" src="img/balta-simge.png" alt=""><img class="word" src="img/balta-yazi.png" alt="BALTA"><span class="brand-sub">Robotics · FRC 10213</span></h1>
+  <h1 class="brand" title="Balta Hive · Balta Robotics"><img class="axe" src="img/balta-simge.png" alt=""><img class="word" src="img/balta-yazi.png" alt="BALTA"><span class="brand-sub">Hive · FRC 10213</span></h1>
+  <div id="me"></div>
   <div id="wa"><span class="dot"></span>…</div>
   <div id="clock"></div>
 </header>
@@ -158,6 +175,7 @@
   <button data-t="gunluk"><span class="l">Günlük</span><span class="s">Günlük</span></button>
   <button data-t="mesaj"><span class="l">Mesajlar</span><span class="s">Mesajlar</span></button>
   <button data-t="gruplar"><span class="l">Gruplar</span><span class="s">Gruplar</span></button>
+  <button data-t="yetki"><span class="l">🛡 Yetkililer</span><span class="s">Yetkililer</span></button>
 </nav>
 <main>
   <div id="qrbox" class="hidden"></div>
@@ -177,6 +195,7 @@
   <div data-p="gunluk" class="hidden"><section id="log"></section></div>
   <div data-p="mesaj" class="hidden"><section id="msgs"></section></div>
   <div data-p="gruplar" class="hidden"><section id="groups"></section></div>
+  <div data-p="yetki" class="hidden yetki-grid"><section id="users"></section><section id="waadm"></section></div>
 </main>
 
 <script>
@@ -190,8 +209,13 @@ const ago = (ts) => {
   if (d < 86400) return Math.floor(d / 3600) + ' sa önce';
   return new Date(ts).toLocaleString('tr-TR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
 };
-const api = (url, method = 'POST', body) =>
-  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(load);
+const api = async (url, method = 'POST', body) => {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) alert(j.error || 'İşlem yapılamadı.');
+  load(); if (url.startsWith('/api/users') || url.startsWith('/api/wa-admins')) loadYetki(true);
+  return r.ok ? j : null;
+};
 const empty = (t) => `<div class="empty">${t}</div>`;
 const head = (title, n, extra = '') => `<h2>${title} <span class="count">${n ?? ''} ${extra}</span></h2>`;
 
@@ -201,7 +225,7 @@ const showTab = (t) => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.t === t));
   document.querySelectorAll('[data-p]').forEach((p) => p.classList.toggle('hidden', p.dataset.p !== t));
 };
-document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));
+document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => { showTab(b.dataset.t); if (b.dataset.t === 'yetki') loadYetki(true); });
 
 // Ekran modunda: saat, ve 90 sn dokunulmazsa ana panele dön
 if (KIOSK) {
@@ -218,7 +242,13 @@ const WA = { bagli: ['var(--green)', 'WhatsApp bağlı'], qr_bekleniyor: ['var(-
   yeniden_baglaniyor: ['var(--yellow)', 'Yeniden bağlanıyor'], cikis_yapildi: ['var(--red)', 'Oturum kapandı'],
   baslatiliyor: ['var(--muted)', 'Başlatılıyor'] };
 
+const ROLE_NAMES = { admin: 'Admin', workshop_admin: 'Workshop Admin', izleyici: 'İzleyici', ekran: 'Ekran' };
+let ME = {};
+const canControl = () => ['admin', 'workshop_admin'].includes(ME.role);
 function render(s) {
+  ME = s.me || {};
+  document.body.classList.toggle('ro', !KIOSK && !canControl());
+  $('#me').innerHTML = ME.name ? `👤 ${esc(ME.name)} · <b>${ROLE_NAMES[ME.role] || esc(ME.role)}</b>` : '';
   const [c, t] = WA[s.wa.status] || ['var(--muted)', s.wa.status];
   const listening = s.wa.status === 'bagli' && s.ownerReady;
   $('#wa').innerHTML = `<span class="dot" style="background:${c}"></span><span class="long">${t}</span>` +
@@ -281,7 +311,7 @@ function render(s) {
       (todoDone.length ? `<h2 style="margin-top:14px">☑ Yapılanlar <span class="count">son ${todoDone.length}</span></h2>` + todoDone.map((x) => tRow(x, true)).join('') : '');
   }
 
-  $('#log').innerHTML = head('Balta günlüğü', '', '') +
+  $('#log').innerHTML = head('Balta Hive günlüğü', '', '') +
     (s.log.map((l) => `<div class="row"><div class="main">${esc(l.text)}<div class="sub">${esc(l.group_name)}</div></div><time>${ago(l.ts)}</time></div>`).join('') || empty('Henüz kayıt yok'));
 
   $('#msgs').innerHTML = head('Son mesajlar (seçili gruplar)', s.messages.length) +
@@ -300,8 +330,8 @@ function render(s) {
     if (ob.classList.contains('hidden')) {
       ob.classList.remove('hidden');
       ob.innerHTML = `<h2>🔒 Hesap sahibi kurulumu</h2>
-        <p>Bu adımı <b>WhatsApp hesabının sahibi</b> yapmalıdır. Balta'nın hangi gruplara girebileceğine sadece siz karar vereceksiniz.
-        <b>Özel sohbetleriniz hiçbir şekilde okunmaz</b>, Balta mesaj da göndermez.</p>
+        <p>Bu adımı <b>WhatsApp hesabının sahibi</b> yapmalıdır. Balta Hive'ın hangi gruplara girebileceğine sadece siz karar vereceksiniz.
+        <b>Özel sohbetleriniz hiçbir şekilde okunmaz</b>, Balta Hive mesaj da göndermez.</p>
         <p>Kendinize 4-8 haneli bir PIN belirleyin (izinleri değiştirmek için bu PIN istenecek):</p>
         <input id="newpin" type="password" inputmode="numeric" maxlength="8" class="pin">
         <button class="btn" onclick="ownerSetup()">PIN'i kaydet ve grupları seç</button> <span id="setuperr" class="err"></span>`;
@@ -337,7 +367,7 @@ async function ownerShow() {
   try {
     const { groups } = await ownerPost('/api/owner/groups');
     box.classList.remove('hidden');
-    box.innerHTML = `<h2>🔒 Hesap sahibi: Balta hangi gruplara girebilir? <button class="btn" onclick="ownerClose()">Kilitle ve kapat</button></h2>
+    box.innerHTML = `<h2>🔒 Hesap sahibi: Balta Hive hangi gruplara girebilir? <button class="btn" onclick="ownerClose()">Kilitle ve kapat</button></h2>
       <p class="sub">Sadece işaretlediğiniz grupların mesajları okunur. İşareti kaldırdığınız grubun kayıtlı ham mesajları da silinir.
       Özel sohbetler listede bile yoktur ve hiçbir zaman okunmaz. Balta'yı tamamen kaldırmak için telefonunuzdan
       <b>WhatsApp → Bağlı cihazlar → Balta → Çıkış yap</b> yeterlidir; bu durumda tüm izinler silinir.</p>` +
@@ -351,6 +381,54 @@ async function ownerAllow(jid, allowed) {
   catch (e) { alert(e.message); ownerShow(); }
 }
 function ownerClose() { ownerPin = null; $('#owner').classList.add('hidden'); $('#owner').innerHTML = ''; }
+
+// ---------- Yetkililer: panel kullanıcıları ve WhatsApp yetkilileri ----------
+const js = (v) => esc(JSON.stringify(v)); // onclick içine güvenli değer
+const roleTag = (r) => `<span class="role-tag ${r}">${ROLE_NAMES[r] || esc(r)}</span>`;
+const roleSelect = (cur, opts, onchange) => `<select onchange="${onchange}">${opts.map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_NAMES[r] || r}</option>`).join('')}</select>`;
+async function loadYetki(force) {
+  if ($('[data-p="yetki"]').classList.contains('hidden')) return;
+  const ae = document.activeElement;
+  if (!force && ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && $('[data-p="yetki"]').contains(ae)) return; // yazarken bozma
+  const [u, w] = await Promise.all([fetch('/api/users').then((r) => r.json()), fetch('/api/wa-admins').then((r) => r.json())]);
+  const ctl = canControl();
+  $('#users').innerHTML = head('👤 Panel kullanıcıları', u.users.length) +
+    `<p class="hint">Admin ve Workshop Admin aynı yetkidedir: kayıtları düzenler/siler, kullanıcı ve yetkili ekler. İzleyici sadece görür.
+      Ana hesap (<code>.env</code> dosyasındaki şifre) her zaman Admin'dir.</p>` +
+    (u.users.map((x) => `<div class="row"><div class="main"><b>${esc(x.username)}</b> ${roleTag(x.role)}<div class="sub">eklendi ${ago(x.created_at)}</div></div>
+      <span class="adm-only">${roleSelect(x.role, ['admin', 'workshop_admin', 'izleyici'], `api('/api/users/${x.id}','POST',{role:this.value})`)}</span>
+      <button class="btn adm-only" onclick="const p=prompt('${esc(x.username)} için yeni şifre (en az 6 karakter):'); if(p) api('/api/users/${x.id}','POST',{password:p})">Şifre</button>
+      <button class="x adm-only" title="Sil" onclick="confirm('${esc(x.username)} silinsin mi?') && api('/api/users/${x.id}','DELETE')">×</button></div>`).join('') || empty('Henüz kullanıcı yok. Herkes ana hesapla giriyor.')) +
+    (ctl ? `<h3>Yeni kullanıcı</h3>
+      <form onsubmit="event.preventDefault(); api('/api/users','POST',{username:this.u.value.trim(),password:this.p.value,role:this.r.value}).then((ok)=>{ if(ok) this.reset(); })">
+        <input name="u" placeholder="Kullanıcı adı" autocomplete="off" required>
+        <input name="p" type="password" placeholder="Şifre (en az 6)" autocomplete="new-password" required>
+        <select name="r"><option value="workshop_admin">Workshop Admin</option><option value="admin">Admin</option><option value="izleyici">İzleyici</option></select>
+        <button class="btn">Ekle</button></form>` : '');
+  const adminIds = new Set(w.admins.flatMap((a) => [a.jid, a.alt]).filter(Boolean));
+  const others = w.senders.filter((s) => !adminIds.has(s.jid) && !(s.alt && adminIds.has(s.alt)));
+  const phone = (a) => (a.alt || a.jid).endsWith('@s.whatsapp.net') ? '+' + (a.alt || a.jid).split('@')[0] : '';
+  $('#waadm').innerHTML = head('🛡 WhatsApp yetkilileri', w.admins.length) +
+    `<p class="hint">Gruba yazılan <b>yönetim komutlarını</b> sadece bu kişiler verebilir: <code>vidayı stoktan sil</code>, <code>eldiven stoğu 8 olsun</code>,
+      <code>matkap ucunu listeden çıkar</code>, <code>kalıpları yapılacaklardan sil</code>, <code>robot durumunu sil</code>, <code>su baskını acilini kapat</code>,
+      ayrıca <code>stoğa ekle</code>, <code>listeye yaz</code>, <code>yapılacaklara ekle</code>. Diğer üyelerin normal mesajları yine kaydedilir;
+      komut yazarlarsa yok sayılır ve Günlük'e not düşülür. Hesap sahibi her zaman yetkilidir.</p>` +
+    (w.admins.map((a) => `<div class="row"><div class="main"><b>${esc(a.name)}</b> ${roleTag(a.role)}<div class="sub">${phone(a)} · eklendi ${ago(a.added_at)}</div></div>
+      <span class="adm-only">${roleSelect(a.role, ['admin', 'workshop_admin'], `api('/api/wa-admins','POST',{jid:${js(a.jid)},role:this.value})`)}</span>
+      <button class="x adm-only" title="Yetkiyi kaldır" onclick="confirm(${js(a.name + ' yetkisi kaldırılsın mı?')}) && api('/api/wa-admins','POST',{jid:${js(a.jid)},role:null})">×</button></div>`).join('') || empty('Henüz WhatsApp yetkilisi yok.')) +
+    (ctl ? `<h3>Grupta yazan kişiler</h3><p class="hint">Rütbe vermek istediğiniz kişiyi seçin. Liste, izinli gruplara yazan kişilerden oluşur.</p>` +
+      (others.map((s) => `<div class="row"><div class="main">${esc(s.name)}<div class="sub">${phone(s)} · son mesaj ${ago(s.last_ts)}</div></div>
+        <button class="btn" onclick="api('/api/wa-admins','POST',{jid:${js(s.jid)},role:'workshop_admin'})">Workshop Admin yap</button>
+        <button class="btn" onclick="api('/api/wa-admins','POST',{jid:${js(s.jid)},role:'admin'})">Admin yap</button></div>`).join('') ||
+        empty('Henüz kimse görünmüyor. Kişi gruba bir mesaj yazınca burada çıkar.')) +
+      `<h3>Numarayla ekle</h3>
+      <form onsubmit="event.preventDefault(); api('/api/wa-admins','POST',{phone:this.n.value,name:this.a.value.trim(),role:this.r.value}).then((ok)=>{ if(ok) this.reset(); })">
+        <input name="a" placeholder="İsim" required><input name="n" placeholder="Numara (905xxxxxxxxx)" inputmode="tel" required>
+        <select name="r"><option value="workshop_admin">Workshop Admin</option><option value="admin">Admin</option></select>
+        <button class="btn">Ekle</button></form>
+      <p class="hint">Not: WhatsApp bazı gruplarda numarayı gizler; numarayla eklenen kişi tanınmazsa, gruba bir mesaj yazdıktan sonra yukarıdaki listeden seçin.</p>` : '');
+}
+setInterval(loadYetki, 10000);
 
 async function load() {
   try { render(await (await fetch('/api/state')).json()); } catch (e) { console.error(e); }

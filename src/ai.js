@@ -74,7 +74,17 @@ function currentStateText(groupJid) {
 // Bir seferde analiz edilecek en fazla mesaj
 export const BATCH_LIMIT = Number(process.env.AI_BATCH_LIMIT || (PROVIDER === 'ollama' ? 20 : 200));
 
-export async function analyze(groupJid, messages) {
+export async function analyze(groupJid, all) {
+  // Önce yönetim komutları ayıklanır: sadece WhatsApp Admin / Workshop Admin verebilir
+  const { rest: messages, ops, notes } = adminPrepass(all);
+  const u = await analyzeMessages(groupJid, messages);
+  u.admin_ops = ops;
+  u.notes = [...(u.notes || []), ...notes];
+  return u;
+}
+
+async function analyzeMessages(groupJid, messages) {
+  if (!messages.length) return { emergencies_new: [], emergencies_resolved: [], status_updates: [], stock_updates: [], to_buy: [], bought: [], summary: '', notes: [], todos_new: [], todos_done: [] };
   if (PROVIDER !== 'claude') return analyzeLocal(groupJid, messages);
   const lines = messages.map((m) => {
     const t = new Date(m.ts).toLocaleString('tr-TR', { timeZone: process.env.TZ || 'Europe/Istanbul' });
@@ -523,6 +533,92 @@ async function analyzeClaude(prompt) {
   return response.parsed_output;
 }
 
+// ---------- Rütbeler: yönetim komutları ----------
+// Silme, stok miktarını düzeltme, acil kapatma ve açık komutlar ("stoğa ekle", "listeye yaz",
+// "yapılacaklara ekle") sadece WhatsApp Admin / Workshop Admin'den kabul edilir.
+// Diğer üyelerin normal mesajları ("5 torba çimento aldım", "eldiven lazım") eskisi gibi işlenir.
+const ADM_DEL = /(?<!\p{L})(sil|silin|silinsin|silelim|kald[ıi]r|kald[ıi]r[ıi]n|kald[ıi]r[ıi]ls[ıi]n|[çc][ıi]kar|[çc][ıi]kar[ıi]n|[çc][ıi]kart|[çc][ıi]kart[ıi]n|[çc][ıi]kar[ıi]ls[ıi]n)(?!\p{L})/u;
+const ADM_CLOSE = /(?<!\p{L})(kapat|kapat[ıi]n|kapat[ıi]ls[ıi]n|kapatal[ıi]m|kapand[ıi])(?!\p{L})/u;
+const ADM_SET = /(?<!\p{L})(olsun|g[üu]ncelle\p{L}*|d[üu]zelt\p{L}*|ayarla\p{L}*)(?!\p{L})/u;
+const T_ACIL = /(?<!\p{L})acil\p{L}*/u;
+const T_STOCK = /(?<!\p{L})(sto[kğg]\p{L}*|envanter\p{L}*)/u;
+const T_BUY = /(?<!\p{L})(al[ıi]nacak\p{L}*|liste\p{L}*|al[ıi][şs]veri[şs]\p{L}*)/u;
+const T_TODO = /(?<!\p{L})(yap[ıi]lacak\p{L}*|g[öo]rev\p{L}*|to ?do)/u;
+const T_STATUS = /(?<!\p{L})durum\p{L}*/u;
+const ADM_FILLER = new Set(['lütfen', 'balta', 'bunu', 'şunu', 'onu', 'de', 'da', 've', 'olarak', 'diye', 'kaydını', 'kaydı', 'kayıt', 'kayıttan', 'kayıtlardan', 'hepsini', 'tamamen', 'artık', 'bu', 'şu', 'o', 'den', 'dan', 'ten', 'tan']);
+const nameWords = (t) => t.split(/[^\p{L}\d]+/u).filter((w) => w && !ADM_FILLER.has(w) && !/^\d/.test(w) &&
+  ![ADM_DEL, ADM_CLOSE, ADM_SET, T_ACIL, T_STOCK, T_BUY, T_TODO, T_STATUS].some((r) => r.test(w)) && !new RegExp(`^${UNIT}$`, 'u').test(w));
+// Kayıtlar içinde isimle eşleşeni bul: tam bir tane çıkarsa onu döner, birden fazlaysa 'cok'
+function pick(words, records, nameOf) {
+  if (!words.length) return records.length === 1 ? records[0] : (records.length ? 'cok' : null);
+  const scored = records.map((r) => {
+    const parts = lc(nameOf(r)).split(/[^\p{L}\d]+/u).filter((x) => x.length >= 2);
+    return { r, s: words.filter((w) => w.length >= 2 && parts.some((p) => sameItem(p, w))).length };
+  }).filter((x) => x.s > 0).sort((x, y) => y.s - x.s);
+  if (!scored.length) return null;
+  if (scored.length > 1 && scored[0].s === scored[1].s) return 'cok';
+  return scored[0].r;
+}
+function adminCommand(t) {
+  const del = ADM_DEL.test(t), close = ADM_CLOSE.test(t), set = ADM_SET.test(t);
+  const words = nameWords(t);
+  if (T_ACIL.test(t) && (close || del)) return { kind: 'acil_kapat', words };
+  if (T_STOCK.test(t) && set) {
+    const m = t.match(new RegExp(`${NUM}\\s*${UNIT}?`, 'u'));
+    if (m) return { kind: 'stok_ayarla', words, quantity: Number(m[1].replace(',', '.')), unit: m[2] || null };
+  }
+  if (!del) return null;
+  // Stokta "çıkar" miktar düşmek anlamına da gelir; kayıt silme sadece "sil/kaldır" ile ve miktarsız
+  if (T_STOCK.test(t)) return /(?<!\p{L})(sil|silin|silinsin|silelim|kald[ıi]r\p{L}*)(?!\p{L})/u.test(t) && !/\d/.test(t) ? { kind: 'stok_sil', words } : null;
+  if (T_TODO.test(t)) return { kind: 'gorev_sil', words };
+  if (T_BUY.test(t)) return { kind: 'liste_sil', words };
+  if (T_STATUS.test(t)) return { kind: 'durum_sil', words };
+  return null;
+}
+const isExplicitCommand = (t) => (CMD_TODO.test(t) && CMD_VERB.test(t)) || (CMD_VERB.test(t) && (CMD_STOCK.test(t) || CMD_BUY.test(t)));
+
+export function adminPrepass(messages) {
+  const rest = [], ops = [], notes = [];
+  for (const orig of messages) {
+    const text = fixTypos(orig.text);
+    const t = lc(text);
+    const cmd = adminCommand(t);
+    const explicit = !cmd && isExplicitCommand(t);
+    if (!cmd && !explicit) { rest.push(orig); continue; }
+    const role = store.waRoleOf(orig.sender_jid, orig.sender_alt);
+    if (!store.CONTROL_ROLES.includes(role)) {
+      notes.push(`⛔ ${orig.sender}: "${orig.text}" — bu komutu sadece Admin veya Workshop Admin verebilir, yok sayıldı`);
+      continue;
+    }
+    if (explicit) { rest.push(orig); continue; } // yetkili: normal komut akışına devam
+    const by = `${orig.sender} (${store.ROLES[role]})`;
+    const miss = (what) => notes.push(`🛡 ${by}: "${orig.text}" — ${what}`);
+    if (cmd.kind === 'acil_kapat') {
+      const e = pick(cmd.words, store.openEmergencies(), (x) => x.title);
+      if (e === 'cok') miss('birden fazla açık acil var, hangisi olduğunu yazın');
+      else if (!e) miss('kapatılacak açık acil bulunamadı');
+      else ops.push({ kind: cmd.kind, id: e.id, label: e.title, by, note: `${orig.sender}: ${orig.text}` });
+    } else if (cmd.kind === 'stok_ayarla') {
+      const s = pick(cmd.words, store.listStock(), (x) => x.item);
+      const item = s && s !== 'cok' ? s.item : cmd.words.length ? singular(cmd.words.join(' ')) : null;
+      if (s === 'cok' || !item) miss('hangi ürün olduğu anlaşılamadı');
+      else ops.push({ kind: cmd.kind, item, quantity: cmd.quantity, unit: cmd.unit, label: `${item} = ${cmd.quantity}${cmd.unit ? ' ' + cmd.unit : ''}`, by });
+    } else {
+      const [list, nameOf, what] = {
+        stok_sil: [store.listStock(), (x) => x.item, 'stokta'],
+        liste_sil: [store.listPurchases().filter((p) => p.status === 'alinacak'), (x) => x.item, 'alınacaklarda'],
+        gorev_sil: [store.openTodos(), (x) => x.text, 'yapılacaklarda'],
+        durum_sil: [store.listStatuses(), (x) => x.subject, 'durumlarda'],
+      }[cmd.kind];
+      const r = cmd.words.length ? pick(cmd.words, list, nameOf) : null;
+      if (r === 'cok') miss(`${what} birden fazla eşleşen kayıt var, daha açık yazın`);
+      else if (!r) miss(`${what} böyle bir kayıt bulunamadı`);
+      else ops.push({ kind: cmd.kind, id: r.id, label: nameOf(r), by });
+    }
+  }
+  return { rest, ops, notes };
+}
+
 // Analiz sonucunu veritabanına uygular, yapılanların listesini döner
 export function apply(groupJid, u) {
   const done = [];
@@ -534,6 +630,17 @@ export function apply(groupJid, u) {
   for (const td of u.todos_new || []) { if (store.addTodo(groupJid, td)) done.push(['gorev', `📝 Yapılacak: ${td.text}`]); }
   for (const td of u.todos_done || []) { store.setTodoDone(td.id, true, td.note); done.push(['gorev_yapildi', `☑ Yapıldı: ${td.text}`]); }
   for (const p of u.bought) { store.markBought(groupJid, p); done.push(['alindi', `✔ Alındı: ${p.item}`]); }
+  for (const op of u.admin_ops || []) {
+    const msg = {
+      acil_kapat: () => { store.resolveEmergency(op.id, op.note); return `acil kapatıldı: ${op.label}`; },
+      stok_ayarla: () => { store.applyStock({ item: op.item, change: 'set', quantity: op.quantity, unit: op.unit }); return `stok düzeltildi: ${op.label}`; },
+      stok_sil: () => { store.deleteStock(op.id); return `stoktan silindi: ${op.label}`; },
+      liste_sil: () => { store.deletePurchase(op.id); return `alınacaklardan silindi: ${op.label}`; },
+      gorev_sil: () => { store.deleteTodo(op.id); return `yapılacaklardan silindi: ${op.label}`; },
+      durum_sil: () => { store.deleteStatus(op.id); return `durum silindi: ${op.label}`; },
+    }[op.kind]();
+    done.push(['yetki', `🛡 ${op.by}: ${msg}`]);
+  }
   if (u.summary) done.push(['ozet', u.summary]);
   for (const n of u.notes || []) done.push(['bilgi', n]);
   for (const [kind, text] of done) store.addLog(groupJid, kind, text);

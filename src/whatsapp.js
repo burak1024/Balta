@@ -123,6 +123,7 @@ export async function startWhatsApp({ onMessage, onCatchUp }) {
 
   // 'notify' = canlı gelen mesaj, 'append' = Balta kapalı/bağlantısızken gelip WhatsApp sunucusunda
   // bekletilen ve yeniden bağlanınca teslim edilen mesaj. İkisi de kaydedilir.
+  const bareJid = (j) => (j ? j.replace(/:\d+(?=@)/, '') : null);
   let caughtUp = 0;
   sock.ev.on('messages.upsert', ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
@@ -138,6 +139,9 @@ export async function startWhatsApp({ onMessage, onCatchUp }) {
         id: `${jid}:${msg.key.id}`,
         groupJid: jid,
         sender: msg.pushName || (msg.key.fromMe ? 'Hesap sahibi' : (msg.key.participant || '').split('@')[0] || 'bilinmiyor'),
+        // Yetki kontrolü için kimlik (cihaz eki ":12" atılır). Hesap sahibinin kendi mesajı 'owner'.
+        senderJid: msg.key.fromMe ? 'owner' : bareJid(msg.key.participant),
+        senderAlt: msg.key.fromMe ? null : bareJid(msg.key.participantAlt),
         text,
         ts: tsSec * 1000,
       };

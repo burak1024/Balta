@@ -1,4 +1,6 @@
-# Balta Robotics · WhatsApp takip asistanı (FRC 10213)
+# Balta Hive
+
+**Balta Robotics (FRC 10213)** için WhatsApp takip asistanı.
 
 Seçili WhatsApp gruplarını okuyan, Pi üzerinde **ücretsiz çalışan yerel yapay zekâ** ile mesajları analiz edip şunları kayıt altına alan, Raspberry Pi üzerinde çalışan uygulama:
 
@@ -119,6 +121,35 @@ eşleştirilir ("tornavda" → Tornavida, "cimento" → Çimento).
 
 **Yapılacaklar sekmesi** hem bilgisayardaki panelde hem Pi ekranında var. Bilgisayardan yeni iş yazılabilir;
 Pi ekranında büyük kutucuğa dokununca iş "yapıldı" olur.
+
+## Rütbeler: Admin ve Workshop Admin
+
+Admin ve Workshop Admin **aynı yetkidedir**. Panelde **🛡 Yetkililer** sekmesinden yönetilir.
+
+**Panelde:** Her kişi kendi kullanıcı adı ve şifresiyle girer.
+| Rütbe | Ne yapabilir |
+|---|---|
+| Admin / Workshop Admin | Her şeyi görür; kayıtları düzenler ve siler; kullanıcı ve WhatsApp yetkilisi ekler |
+| İzleyici | Sadece görür |
+| Pi ekranı | Sadece "Çözüldü", "Alındı" ve "Yapıldı" işaretler |
+
+`.env` dosyasındaki ana şifreyle giren her zaman Admin'dir. Grup izinleri ise yine sadece hesap sahibinin PIN'iyle değişir.
+
+**WhatsApp'ta:** Yönetim komutlarını sadece WhatsApp yetkilileri (ve hesap sahibi) verebilir:
+
+| Gruba yazılan | Sonuç |
+|---|---|
+| "vidayı stoktan sil" | Vida stoktan silinir |
+| "eldiven stoğu 8 olsun" | Eldiven miktarı 8 yapılır |
+| "matkap ucunu listeden çıkar" | Alınacaklardan silinir |
+| "kalıpları yapılacaklardan sil" | Yapılacaklardan silinir |
+| "robot durumunu sil" | Durum silinir |
+| "su baskını acilini kapat" | Acil durum kapatılır |
+| "stoğa ekle", "listeye yaz", "yapılacaklara ekle" | Açık komutlar da yetki ister |
+
+Diğer üyelerin normal mesajları ("5 torba çimento aldım", "eldiven lazım", "su baskını çözüldü") eskisi gibi işlenir. Yetkisiz biri komut yazarsa komut yok sayılır ve Günlük'e not düşülür.
+
+Yetkili eklemek için: **Yetkililer → Grupta yazan kişiler** listesinden kişiyi seçin ya da numarasıyla ekleyin. Liste, izinli gruplara mesaj yazmış kişilerden oluşur.
 
 ## Bilgisayar kapalıyken olanlar
 

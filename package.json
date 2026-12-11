@@ -1,7 +1,7 @@
 {
-  "name": "balta",
+  "name": "balta-hive",
   "version": "1.0.0",
-  "description": "Balta - WhatsApp grup takip asistani",
+  "description": "Balta Hive - Balta Robotics (FRC 10213) WhatsApp grup takip asistani",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js"

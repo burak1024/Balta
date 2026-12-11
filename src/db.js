@@ -98,6 +98,28 @@ CREATE TABLE IF NOT EXISTS log (
 const gcols = db.prepare('PRAGMA table_info(groups)').all().map((c) => c.name);
 if (!gcols.includes('allowed')) db.exec('ALTER TABLE groups ADD COLUMN allowed INTEGER NOT NULL DEFAULT 0');
 if (!gcols.includes('allowed_at')) db.exec('ALTER TABLE groups ADD COLUMN allowed_at INTEGER');
+// Mesajı kimin yazdığı (yetki kontrolü için): WhatsApp kimliği ve varsa telefon numarası kimliği
+const mcols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+if (!mcols.includes('sender_jid')) db.exec('ALTER TABLE messages ADD COLUMN sender_jid TEXT');
+if (!mcols.includes('sender_alt')) db.exec('ALTER TABLE messages ADD COLUMN sender_alt TEXT');
+db.exec(`
+-- Panel kullanıcıları. Rütbeler: admin, workshop_admin (ikisi aynı yetkide), izleyici (sadece görür)
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  pass_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+-- WhatsApp'ta yönetim komutu verebilecek kişiler (admin / workshop_admin)
+CREATE TABLE IF NOT EXISTS wa_admins (
+  jid TEXT PRIMARY KEY,
+  alt TEXT,
+  name TEXT,
+  role TEXT NOT NULL,
+  added_at INTEGER NOT NULL
+);
+`);
 
 const now = () => Date.now();
 
@@ -142,9 +164,9 @@ export function resetOwner() {
 export const groupName = (jid) => db.prepare('SELECT name FROM groups WHERE jid = ?').get(jid)?.name || jid;
 
 // ---------- Mesajlar ----------
-export function saveMessage({ id, groupJid, sender, text, ts }) {
-  return db.prepare(`INSERT OR IGNORE INTO messages (id, group_jid, sender, text, ts) VALUES (?, ?, ?, ?, ?)`)
-    .run(id, groupJid, sender, text, ts).changes > 0;
+export function saveMessage({ id, groupJid, sender, senderJid, senderAlt, text, ts }) {
+  return db.prepare(`INSERT OR IGNORE INTO messages (id, group_jid, sender, sender_jid, sender_alt, text, ts) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, groupJid, sender, senderJid || null, senderAlt || null, text, ts).changes > 0;
 }
 export const unprocessedGroups = () =>
   db.prepare('SELECT DISTINCT group_jid FROM messages WHERE processed = 0').all().map((r) => r.group_jid);
@@ -245,3 +267,39 @@ export function addLog(groupJid, kind, text) {
 export const listLog = (limit = 60) =>
   db.prepare(`SELECT l.*, g.name AS group_name FROM log l LEFT JOIN groups g ON g.jid = l.group_jid
               ORDER BY ts DESC LIMIT ?`).all(limit);
+
+// ---------- Rütbeler ----------
+export const ROLES = { admin: 'Admin', workshop_admin: 'Workshop Admin', izleyici: 'İzleyici' };
+export const CONTROL_ROLES = ['admin', 'workshop_admin']; // ikisi aynı yetkide
+
+// Panel kullanıcıları (şifre özeti asla dışarı verilmez)
+export const listUsers = () => db.prepare('SELECT id, username, role, created_at FROM users ORDER BY username').all();
+export const getUser = (username) => db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+export const addUser = (username, passHash, role) =>
+  db.prepare('INSERT INTO users (username, pass_hash, role, created_at) VALUES (?, ?, ?, ?)').run(username, passHash, role, now());
+export const setUserRole = (id, role) => db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id);
+export const setUserPassword = (id, passHash) => db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(passHash, id);
+export const deleteUser = (id) => db.prepare('DELETE FROM users WHERE id = ?').run(id);
+
+// WhatsApp yetkilileri
+export const listWaAdmins = () => db.prepare('SELECT * FROM wa_admins ORDER BY name').all();
+export function setWaAdmin({ jid, alt, name, role }) {
+  if (!role) return db.prepare('DELETE FROM wa_admins WHERE jid = ?').run(jid);
+  db.prepare(`INSERT INTO wa_admins (jid, alt, name, role, added_at) VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(jid) DO UPDATE SET alt = COALESCE(excluded.alt, wa_admins.alt), name = excluded.name, role = excluded.role`)
+    .run(jid, alt || null, name || null, role, now());
+}
+// Bu kişinin WhatsApp rütbesi (yoksa null). Hesap sahibinin kendisi her zaman yetkilidir.
+export function waRoleOf(senderJid, senderAlt) {
+  if (senderJid === 'owner') return 'admin';
+  const ids = [senderJid, senderAlt].filter(Boolean);
+  if (!ids.length) return null;
+  const q = db.prepare('SELECT role FROM wa_admins WHERE jid = ? OR alt = ?');
+  for (const id of ids) { const r = q.get(id, id); if (r) return r.role; }
+  return null;
+}
+// İzinli gruplarda yazmış kişiler (yetkili seçmek için): kimlik + son kullandığı isim
+export const knownSenders = () => db.prepare(`
+  SELECT sender_jid AS jid, MAX(sender_alt) AS alt, sender AS name, MAX(ts) AS last_ts, COUNT(*) AS n
+  FROM messages WHERE sender_jid IS NOT NULL AND sender_jid != 'owner'
+  GROUP BY sender_jid ORDER BY last_ts DESC LIMIT 100`).all();
