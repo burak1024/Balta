@@ -5,7 +5,10 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.js';
+import { parseDeadline, dueString, cleanDue, dueLabel } from './tarih.js';
 import { wa, refreshGroups } from './whatsapp.js';
+import { validateOutput, trainingRecord } from './ai.js';
+import fs from 'node:fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,7 +52,8 @@ export function startWeb({ processPending, live = {} }) {
       const u = cred.slice(0, cred.indexOf(':')), p = cred.slice(cred.indexOf(':') + 1);
       const dbUser = u && store.getUser(u);
       if (dbUser && checkSecret(p, dbUser.pass_hash)) { req.user = { id: dbUser.id, name: dbUser.username, role: dbUser.role }; return next(); }
-      if (!dbUser && safeEq(p, pass)) { req.user = { name: u || 'balta', role: 'admin', main: true }; return next(); }
+      // Ana şifre her zaman Admin girişi sağlar (aynı adda bir panel kullanıcısı olsa bile)
+      if (safeEq(p, pass)) { req.user = { name: u || 'balta', role: 'admin', main: true }; return next(); }
     }
     res.set('WWW-Authenticate', 'Basic realm="Balta"').status(401).send('Giriş gerekli');
   });
@@ -85,6 +89,7 @@ export function startWeb({ processPending, live = {} }) {
       log: store.listLog(),
       groups: store.listGroups(),
       messages: store.recentMessages(80),
+      learn: store.exampleStats(),
     });
   });
 
@@ -134,9 +139,56 @@ export function startWeb({ processPending, live = {} }) {
   app.post('/api/todos', (req, res) => {
     const text = String(req.body?.text || '').trim().slice(0, 200);
     if (!text) return res.status(400).json({ error: 'Boş olamaz' });
-    store.addTodo(null, { text, person: 'Panel' });
-    store.addLog(null, 'gorev', `📝 Yapılacak (panelden): ${text}`);
+    // Son tarih: seçilen tarih/saat ya da yazının içinden ("cumaya kadar ...")
+    const due = cleanDue(req.body?.due) || dueString(parseDeadline(text));
+    store.addTodo(null, { text, person: 'Panel', due });
+    store.addLog(null, 'gorev', `📝 Yapılacak (panelden): ${text}${due ? ' — son tarih: ' + dueLabel(due) : ''}`);
     res.json({ ok: true });
+  });
+  // ---------- Öğretme: mesajın doğru yorumunu kaydet (Admin / Workshop Admin) ----------
+  app.post('/api/ogren/:mid', (req, res) => {
+    const m = store.getMessage(req.params.mid);
+    if (!m || !m.ai_ctx) return res.status(404).json({ error: 'Bu mesajın yapay zekâ sonucu yok (anlama modundan önce işlenmiş olabilir).' });
+    let output, kind;
+    if (req.body?.output) {
+      output = validateOutput(req.body.output);
+      if (!output) return res.status(400).json({ error: 'Düzeltme geçersiz: her satırda tür ve konu olmalı.' });
+      kind = 'duzeltme';
+    } else { output = JSON.parse(m.ai_out); kind = 'onay'; }
+    store.saveExample({ messageId: m.id, text: m.text, ctx: m.ai_ctx, output, kind, author: req.user?.name });
+    store.addLog(m.group_jid, 'ogrenme', `🎓 ${req.user?.name || 'Panel'} öğretti (${kind === 'onay' ? 'doğru' : 'düzeltme'}): "${m.text.slice(0, 80)}"`);
+    res.json({ ok: true, stats: store.exampleStats() });
+  });
+  app.delete('/api/ogren/:mid', (req, res) => {
+    const ex = store.listExamples().find((e) => e.message_id === req.params.mid);
+    if (ex) store.deleteExample(ex.id);
+    res.json({ ok: true });
+  });
+  app.get('/api/ogren/:mid', (req, res) => {
+    const m = store.getMessage(req.params.mid);
+    if (!m) return res.status(404).json({ error: 'Mesaj yok' });
+    const ex = store.listExamples().find((e) => e.message_id === m.id);
+    res.json({ text: m.text, sender: m.sender, ai: m.ai_out ? JSON.parse(m.ai_out) : null, example: ex ? JSON.parse(ex.output) : null, kind: ex?.kind || null });
+  });
+  // Eğitim verisi: başlangıç seti + ekibin örnekleri (LoRA ince ayarı için)
+  app.get('/api/egitim/veri.jsonl', (req, res) => {
+    if (!store.CONTROL_ROLES.includes(req.user?.role)) return res.status(403).json({ error: 'Sadece Admin / Workshop Admin indirebilir.' });
+    const seedPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'egitim', 'baslangic.jsonl');
+    const seed = fs.existsSync(seedPath) ? fs.readFileSync(seedPath, 'utf8').trim() : '';
+    const team = store.listExamples().map((e) => trainingRecord(e.ctx, e.output)).join('\n');
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="balta-hive-egitim.jsonl"');
+    res.send([seed, team].filter(Boolean).join('\n') + '\n');
+  });
+  app.get('/api/egitim/durum', (req, res) => res.json(store.exampleStats()));
+  // Son tarihi değiştir: { due: '2026-12-14T17:00' } ya da { text: 'cuma 17:00' }; boş = kaldır
+  app.post('/api/todos/:id/due', (req, res) => {
+    const raw = String(req.body?.due ?? req.body?.text ?? '').trim();
+    const due = raw ? cleanDue(raw) || dueString(parseDeadline(raw)) : null;
+    if (raw && !due) return res.status(400).json({ error: 'Tarih anlaşılamadı. Örnek: 14.12 17:00, yarın, cuma, haftaya salı' });
+    store.setTodoDue(id(req), due);
+    store.addLog(null, 'gorev', `⏰ Son tarih ${due ? dueLabel(due) : 'kaldırıldı'} (#${id(req)}, ${req.user?.name || 'panel'})`);
+    res.json({ ok: true, due });
   });
   app.post('/api/todos/:id/done', (req, res) => { store.setTodoDone(id(req), !!req.body?.done, req.body?.done ? 'Panelden işaretlendi' : null); res.json({ ok: true }); });
   app.delete('/api/todos/:id', (req, res) => { store.deleteTodo(id(req)); res.json({ ok: true }); });

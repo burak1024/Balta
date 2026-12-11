@@ -1,6 +1,7 @@
 // Balta - Mesajları yapay zekâ ile analiz edip yapılandırılmış güncellemeler çıkarır
 // Varsayılan: Pi üzerinde ÜCRETSİZ yerel model (Ollama). İsteğe bağlı: Claude API (AI_PROVIDER=claude).
 import { fixTypos, fold, lev } from './yazim.js';
+import { calendarText, parseDeadline, dueString, cleanDue, dueLabel } from './tarih.js';
 import { z } from 'zod';
 import * as store from './db.js';
 import { spawn } from 'node:child_process';
@@ -85,7 +86,7 @@ export async function analyze(groupJid, all) {
 
 async function analyzeMessages(groupJid, messages) {
   if (!messages.length) return { emergencies_new: [], emergencies_resolved: [], status_updates: [], stock_updates: [], to_buy: [], bought: [], summary: '', notes: [], todos_new: [], todos_done: [] };
-  if (PROVIDER !== 'claude') return analyzeLocal(groupJid, messages);
+  if (PROVIDER !== 'claude') return SMART ? analyzeSmart(groupJid, messages) : analyzeLocal(groupJid, messages);
   const lines = messages.map((m) => {
     const t = new Date(m.ts).toLocaleString('tr-TR', { timeZone: process.env.TZ || 'Europe/Istanbul' });
     return `[${t}] ${m.sender}: ${m.text}`;
@@ -99,6 +100,9 @@ async function analyzeMessages(groupJid, messages) {
 // Küçük modeller karmaşık işte hata yaptığı için her mesaj TEK TEK ve basit bir soruyla sınıflandırılır.
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
+// Anlama modu: 7B ve üstü modeller mesajı kendisi anlar, nereye yazılacağına kendisi karar verir.
+// Kural modu: Pi gibi zayıf cihazlarda küçük model + Türkçe kalıp kuralları. ANLAMA=akilli|kural ile zorlanabilir.
+export const SMART = process.env.ANLAMA ? process.env.ANLAMA.toLowerCase() === 'akilli' : !/[:-](0\.5|1|1\.5|2|3)b\b/i.test(OLLAMA_MODEL);
 
 const Item = z.object({
   tur: z.enum(['acil', 'acil_cozuldu', 'durum', 'gorev', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak', 'alindi']),
@@ -190,7 +194,7 @@ async function ensureOllama() {
   }
 }
 
-async function ollamaChat(system, user, schema) {
+async function ollamaChat(system, user, schema, shots = FEW_SHOT, ctx = null) {
   await ensureOllama();
   const res = await fetch(`${OLLAMA_URL}/api/chat`, {
     method: 'POST',
@@ -200,8 +204,8 @@ async function ollamaChat(system, user, schema) {
       stream: true, // Pi'de yanıt uzun sürebilir; akış sayesinde zaman aşımı olmaz
       format: schema,
       keep_alive: '30m',
-      options: { temperature: 0, num_ctx: Number(process.env.OLLAMA_CTX || 4096) },
-      messages: [{ role: 'system', content: system }, ...FEW_SHOT, { role: 'user', content: user }],
+      options: { temperature: 0, num_ctx: ctx || Number(process.env.OLLAMA_CTX || 4096) },
+      messages: [{ role: 'system', content: system }, ...shots, { role: 'user', content: user }],
     }),
   }).catch((e) => { throw new Error(`Ollama'ya ulaşılamadı (${OLLAMA_URL}): ${e.message}`); });
   if (!res.ok) throw new Error(`Ollama hatası ${res.status}: ${await res.text()}`);
@@ -353,7 +357,7 @@ async function analyzeLocal(groupJid, messages) {
         .split(/\s+/).filter((w) => w && !['lütfen', 'balta', 'bunu', 'şunu', 'de', 'da'].includes(lc(w).replace(/[^\p{L}\d]/gu, ''))).join(' ').replace(/^[\s:,-]+|[\s:,.!-]+$/g, '');
       const prev = lastText.get(groupJid);
       const text = rest.length >= 3 ? todoText(rest) : (prev && m.ts - prev.ts < 30 * 60_000 ? todoText(prev.text) : null);
-      if (text) u.todos_new.push({ text, person: m.sender });
+      if (text) u.todos_new.push({ text, person: m.sender, due: dueString(parseDeadline(m.text)) });
       else u.notes.push(`${m.sender}: "${m.text}" — neyin ekleneceği anlaşılamadı`);
       continue;
     }
@@ -490,7 +494,7 @@ async function analyzeLocal(groupJid, messages) {
     const isDone = TODO_DONE.test(t);
     if (!boughtOrBuy && !isDone && !resolvedMsg && !DANGER.test(t) && (TODO.test(t) && (items.some((it) => it.tur === 'gorev') || !items.length || items.every((it) => it.tur === 'gorev' || it.tur === 'durum')))) {
       const text = todoText(m.text);
-      if (text.length >= 4 && !u.todos_new.some((x) => lc(x.text) === lc(text))) u.todos_new.push({ text, person: m.sender });
+      if (text.length >= 4 && !u.todos_new.some((x) => lc(x.text) === lc(text))) u.todos_new.push({ text, person: m.sender, due: dueString(parseDeadline(m.text)) });
       u.status_updates = u.status_updates.filter((x) => !x.detail?.endsWith(m.text)); // görev, durum değildir
     }
     // "kalıplar söküldü" -> açık görev "Kalıplar sökülsün" yapıldı
@@ -510,6 +514,244 @@ async function analyzeLocal(groupJid, messages) {
       if (hits.length) hits.forEach((e) => resolve(e.id, m));
       else if (open.length === 1) resolve(open[0].id, m);
     }
+  }
+  return u;
+}
+
+// ---------- Anlama modu: 7B ve üstü yerel model mesajı kendisi anlar ----------
+// Anahtar kelime aranmaz: model mesajı, önceki mesajları, mevcut kayıtları ve takvimi birlikte okur,
+// nereye yazılacağına kendisi karar verir. Kod sadece adları birleştirir, tekrarları ve geçersiz numaraları ayıklar.
+const SmartItem = z.object({
+  tur: z.enum(['acil', 'acil_cozuldu', 'durum', 'gorev', 'gorev_yapildi', 'gorev_tarih', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak', 'alindi']),
+  konu: z.string(),
+  durum: z.string().nullable(),
+  miktar: z.number().nullable(),
+  birim: z.string().nullable(),
+  no: z.number().nullable(),
+  son_tarih: z.string().nullable(),
+  onem: z.enum(['kritik', 'yuksek', 'orta']).nullable(),
+});
+const Smart = z.object({ anlam: z.string(), kayitlar: z.array(SmartItem) });
+// 7B modeller "alinacak" ile "alindi" gibi benzer adları karıştırıyor: modele açık, ayırt edici adlar gösterilir
+const ETIKET = {
+  acil: 'acil_olay', acil_cozuldu: 'acil_olay_bitti', durum: 'durum', gorev: 'yapilacak_is', gorev_yapildi: 'is_yapildi', gorev_tarih: 'is_tarihi_degisti',
+  stok_miktar: 'stokta_kalan_miktar', stok_geldi: 'stoga_giren', stok_kullanildi: 'stoktan_harcanan', stok_bitti: 'stokta_hic_kalmadi',
+  alinacak: 'satin_alinmasi_gereken', alindi: 'satin_alindi',
+};
+const GERI = Object.fromEntries(Object.entries(ETIKET).map(([k, v]) => [v, k]));
+const SmartModel = z.object({ anlam: z.string(), kayitlar: z.array(SmartItem.extend({ tur: z.enum(Object.values(ETIKET)) })) });
+const SMART_SCHEMA = z.toJSONSchema(SmartModel);
+// içerideki biçim -> modelin gördüğü biçim
+const toModel = (o) => ({ anlam: o.anlam, kayitlar: o.kayitlar.map((k) => ({ ...k, tur: ETIKET[k.tur] || k.tur })) });
+
+const SMART_SYSTEM = `Sen "Balta Hive"sın: Balta Robotics (FRC robotik takımı) atölyesinin WhatsApp grubunu takip eden asistan. Sana gruptan TEK bir yeni mesaj, ondan önceki birkaç mesaj ve sistemdeki mevcut kayıtlar verilir. Mesajı bir insan gibi anla ve kayıt sistemine ne yazılması gerektiğine karar ver. Mesajda "acil", "stok", "durum", "görev" gibi kelimelerin geçmesi GEREKMEZ; anlamdan çıkar.
+
+Önce "anlam" alanına mesajın ne demek istediğini tek cümleyle yaz, sonra "kayitlar" listesini doldur. Kayıt türleri:
+- acil_olay: ŞU AN olan tehlikeli ya da işi durduran ciddi olay (yaralanma, yangın, duman, su basması, gaz/kimyasal kaçağı, elektrik çarpması). onem: kritik (can güvenliği) / yuksek / orta. Bir şeyin acilen alınması gerekmesi acil DEĞİLDİR, satin_alinmasi_gereken'dir. Bozuk bir makine tek başına acil değildir, durum'dur.
+- acil_olay_bitti: AÇIK ACİL DURUMLAR listesindeki bir olayın bittiği/çözüldüğü anlaşılıyor. no = o olayın numarası.
+- durum: bir makinenin, robotun, parçanın, işin ya da yerin şimdiki durumu (CNC arızalı, robot hazır, atölye kapalı...). konu = neyin durumu, durum = kısa durum (Çalışıyor, Arızalı, Tamamlandı, Devam ediyor, Bekliyor...).
+- yapilacak_is: yapılması gereken bir iş, plan, randevu ya da hatırlatma ("pazartesiye kadar şasiyi bitirmemiz lazım", "biri CNC'ye baksın", "yarın 10'da toplantı", "sunumu perşembeye ayarladık", "cumartesi yarışmaya gidiyoruz"). Zamanı belli olan her toplantı, sunum, yarışma, ziyaret de yapilacak_is'tir. konu = işin kısa, düzgün tanımı, emir kipinde ya da isim olarak ("Elektronik panoyu düzenle", "Sponsor sunumu"). son_tarih: mesajda bir zaman varsa TAKVİM'e bakarak YYYY-MM-DD ya da YYYY-MM-DDTHH:MM yaz, yoksa null.
+- is_yapildi: AÇIK YAPILACAKLAR listesindeki bir işin yapıldığı anlaşılıyor. no = o işin numarası.
+- is_tarihi_degisti: AÇIK YAPILACAKLAR listesindeki bir işin zamanı değişti/ertelendi. no ve yeni son_tarih yaz.
+- stokta_kalan_miktar: sayılabilen bir malzemeden/parçadan elde ne kadar KALDIĞI söyleniyor ("3 makara kaldı" -> miktar 3).
+- stoga_giren: malzeme/parça geldi, teslim alındı, depoya kondu.
+- stoktan_harcanan: malzemeden kullanıldı/harcandı.
+- stokta_hic_kalmadi: malzemeden HİÇ kalmadı, sıfır (miktar null).
+- satin_alinmasi_gereken: bir şey henüz alınmadı; alınması/sipariş edilmesi gerekiyor ya da eksik.
+- satin_alindi: biri bir şeyi ZATEN satın aldı ("aldım", "aldık", "satın aldı"). ALINACAKLAR listesindeyse no = numarası. Alınan şey sayılabilen malzemeyse ayrıca stoga_giren de yaz.
+
+Kurallar:
+- Stok sadece sayılabilen sarf malzemesi ve parçalar içindir (vida, somun, motor, kablo, pil, filament, lehim teli...). Makinenin ve robotun durumu stok değil "durum"dur.
+- "anlam" cümlen ile seçtiğin türler birbirini tutmalı: anlamda "satın aldı" diyorsan tür satin_alindi olur, "3 kaldı" diyorsan stokta_kalan_miktar olur.
+- Mesaj öncekilere atıf yapıyorsa ("bunu stoğa ekle", "onu da listeye yaz", "o iş tamam") ÖNCEKİ MESAJLAR'a bakıp neyi kastettiğini bul.
+- Listede zaten olan bir şeyi tekrar ekleme; aynı şey için listedeki adı aynen kullan.
+- Soru soran, selamlaşan, şaka yapan, sohbet eden mesajlar için kayitlar boş olsun. "Akşam kim kalıyor?" bir görev değildir.
+- Mesajda olmayan bir şeyi uydurma. Bir mesaj birden fazla kayıt içerebilir.
+- Bilinmeyen alanlara null yaz. Tüm metinler Türkçe olsun.`;
+
+// Örnekler (ayrı bir takvimle; model gün hesabını takvimden öğrensin)
+const SHOT_CAL = 'Bugün: 4 Mart 2026 Çarşamba (2026-03-04), saat 15:00.\nÖnümüzdeki günler: Perşembe 2026-03-05, Cuma 2026-03-06, Cumartesi 2026-03-07, Pazar 2026-03-08, Pazartesi 2026-03-09, Salı 2026-03-10, Çarşamba 2026-03-11';
+const shotCtx = ({ acil = '(yok)', gorev = '(yok)', alinacak = '(yok)', stok = '(yok)', once = '(yok)' }, msg) =>
+  `TAKVİM:\n${SHOT_CAL}\n\nAÇIK ACİL DURUMLAR:\n${acil}\n\nAÇIK YAPILACAKLAR:\n${gorev}\n\nALINACAKLAR:\n${alinacak}\n\nSTOK:\n${stok}\n\nÖNCEKİ MESAJLAR:\n${once}\n\nYENİ MESAJ ${msg}`;
+const K = (tur, konu, o = {}) => ({ tur, konu, durum: null, miktar: null, birim: null, no: null, son_tarih: null, onem: null, ...o });
+const SMART_SHOTS = [
+  [{}, '(Ali, 14:58): cnc nin mili gitmiş galiba ses yapıyo kimse kullanmasın', 'CNC makinesinin mili arızalı, kullanılmamalı.', [K('durum', 'CNC', { durum: 'Arızalı' })]],
+  [{}, '(Zeynep, 15:00): pazartesiye kadar şasi kaynaklarını bitirmemiz lazım', 'Şasi kaynakları pazartesiye kadar bitirilmeli.', [K('gorev', 'Şasi kaynaklarını bitir', { son_tarih: '2026-03-09' })]],
+  [{ alinacak: '3) Motor (4 adet)' }, '(Mehmet, 15:02): aliexpressten gelen motorlar elimize ulaştı 4 tane', 'Sipariş edilen 4 motor geldi.', [K('alindi', 'Motor', { miktar: 4, birim: 'adet', no: 3 }), K('stok_geldi', 'Motor', { miktar: 4, birim: 'adet' })]],
+  [{ stok: 'Lehim teli: 2 rulo' }, '(Can, 15:05): hocam lehim teli kalmamış gibi', 'Lehim teli bitmiş.', [K('stok_bitti', 'Lehim teli')]],
+  [{}, '(Burak, 15:05): mentor ziyaretini cuma saat 2ye ayarladık', 'Mentor ziyareti cuma 14:00 olarak planlandı.', [K('gorev', 'Mentor ziyareti', { son_tarih: '2026-03-06T14:00' })]],
+  [{}, '(Mehmet, 15:06): 3 tane zip tie paketi aldım', 'Mehmet 3 paket kablo bağı satın aldı.', [K('alindi', 'Kablo bağı', { miktar: 3, birim: 'paket' }), K('stok_geldi', 'Kablo bağı', { miktar: 3, birim: 'paket' })]],
+  [{}, '(Ece, 15:06): abi akşam kim kalıyo atölyede', 'Akşam atölyede kimin kalacağını soruyor.', []],
+  [{ once: '[15:01] Mehmet: 2 rulo izole bant aldım' }, '(Ayşe, 15:07): bunu stoğa da ekleyin', 'Mehmet\'in aldığı 2 rulo izole bant stoğa eklenmeli.', [K('stok_geldi', 'İzole bant', { miktar: 2, birim: 'rulo' })]],
+  [{}, '(Efe, 15:08): elim kesildi kan durmuyo ilk yardım çantası nerde', 'Efe elini kesmiş, kanama duruyor değil, yardım lazım.', [K('acil', 'Efe elini kesti, kanama var', { onem: 'kritik' })]],
+  [{ gorev: '5) Şasi kaynaklarını bitir (son tarih 2026-03-09)\n7) Sponsor sunumu (son tarih 2026-03-05)' }, '(Zeynep, 15:10): kaynaklar tamam bitti, sunumu da çarşambaya erteledik', 'Şasi kaynakları bitti, sponsor sunumu çarşambaya ertelendi.', [K('gorev_yapildi', 'Şasi kaynaklarını bitir', { no: 5 }), K('gorev_tarih', 'Sponsor sunumu', { no: 7, son_tarih: '2026-03-11' })]],
+  [{ acil: '2) Depoda duman var' }, '(Ali, 15:12): depodaki duman bir kablo yanmış söndürdük sorun yok', 'Depodaki duman kaynağı bulundu ve söndürüldü.', [K('acil_cozuldu', 'Depoda duman var', { no: 2 })]],
+  [{}, '(Can, 15:13): 2 tane neo motor daha lazım bir de 40 tane m4 vida', 'İki NEO motor ve 40 M4 vida alınmalı.', [K('alinacak', 'NEO motor', { miktar: 2, birim: 'adet' }), K('alinacak', 'M4 vida', { miktar: 40, birim: 'adet' })]],
+].flatMap(([c, msg, anlam, kayitlar]) => [
+  { role: 'user', content: shotCtx(c, msg) },
+  { role: 'assistant', content: JSON.stringify(toModel({ anlam, kayitlar })) },
+]);
+
+// Başlık benzerliği: en az iki anlamlı kelime (kısa başlıkta bir) ortak olmalı
+const sigW = (s) => lc(s).split(/[^\p{L}\d]+/u).filter((w) => w.length >= 3);
+const simTitle = (a, b) => {
+  const A = sigW(a), B = sigW(b);
+  if (!A.length || !B.length) return false;
+  const hits = A.filter((w) => B.some((x) => sameItem(w, x))).length;
+  return hits >= Math.min(2, A.length, B.length);
+};
+// Sadece gün değiştiyse eski saati koru ("cumaya kaydırdık" -> cuma 16:00)
+const keepTime = (due, old) => (due && !due.includes('T') && old?.includes('T') ? `${due}T${old.split('T')[1]}` : due);
+const hhmm = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { timeZone: process.env.TZ || 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' });
+
+// Panelden gelen düzeltmeyi doğrula
+export function validateOutput(o) { const r = Smart.safeParse(o); return r.success ? r.data : null; }
+// Eğitim verisi (sohbet biçiminde JSONL): her örnek = sistem + bağlam + doğru yanıt
+export const trainingRecord = (ctx, output) => JSON.stringify({ messages: [
+  { role: 'system', content: SMART_SYSTEM }, { role: 'user', content: ctx }, { role: 'assistant', content: JSON.stringify(toModel(typeof output === 'string' ? JSON.parse(output) : output)) }] });
+// Öğrenme hafızası: ekibin onayladığı/düzelttiği en benzer örnekler modele gösterilir
+const foldWords = (t) => [...new Set(fold(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 3))];
+export function similarExamples(text, examples, k = Number(process.env.OGRENME_ORNEK || 4)) {
+  const W = foldWords(text);
+  if (!W.length) return [];
+  return examples.map((e) => {
+    const E = foldWords(e.text);
+    const hits = W.filter((w) => E.some((x) => x === w || (w.length >= 4 && x.length >= 4 && x.slice(0, 4) === w.slice(0, 4)))).length;
+    return { e, score: hits / Math.sqrt(W.length * Math.max(E.length, 1)) + (e.kind === 'duzeltme' ? 0.05 : 0) };
+  }).filter((x) => x.score >= 0.25).sort((p, q) => q.score - p.score).slice(0, k).reverse().map((x) => x.e);
+}
+// Örnek olarak saklanacak bağlam: uzun listeler kısaltılır
+export const compactCtx = (ctx) => ctx.split('\n\n').map((sec) => { const l = sec.split('\n'); return l.length > 13 ? [...l.slice(0, 13), '...'].join('\n') : sec; }).join('\n\n');
+
+async function analyzeSmart(groupJid, messages) {
+  const examples = store.listExamples();
+  const u = { emergencies_new: [], emergencies_resolved: [], status_updates: [], stock_updates: [], to_buy: [], bought: [], summary: '', notes: [], todos_new: [], todos_done: [], todos_due: [] };
+  const open = store.openEmergencies();
+  const openIds = new Set(open.map((e) => e.id));
+  const todosOpen = store.openTodos();
+  const todoById = new Map(todosOpen.map((t) => [t.id, t]));
+  const toBuyOpen = store.listPurchases().filter((p) => p.status === 'alinacak');
+  const statuses = store.listStatuses().filter((s) => s.group_jid === groupJid);
+  const known = [...store.listStock().map((x) => x.item), ...store.listPurchases().map((x) => x.item), ...COMMON_ITEMS];
+  const canon = (name) => { const nm = singular(name); const k = known.find((x) => sameItem(x, nm)); if (k) return k; known.push(nm); return nm; };
+  const pushStock = (s) => {
+    const i = u.stock_updates.findIndex((x) => sameItem(x.item, s.item) && x.change === s.change);
+    if (i < 0) u.stock_updates.push({ ...s, note: null });
+    else if (u.stock_updates[i].quantity == null) u.stock_updates[i] = { ...s, note: null };
+  };
+  const qtyText = (it) => (it.miktar != null ? `${it.miktar}${it.birim ? ' ' + lc(it.birim) : ''}` : null);
+
+  for (const m of messages) {
+    if (TRIVIAL.test(m.text.trim())) continue;
+    const stock = store.listStock().slice(0, 60).map((s) => `${s.item}: ${s.quantity ?? '?'} ${s.unit || ''}`.trim());
+    const ctx = [
+      `TAKVİM:\n${calendarText(new Date(m.ts))}`,
+      `AÇIK ACİL DURUMLAR:\n${[...open.filter((e) => !u.emergencies_resolved.some((r) => r.id === e.id)).map((e) => `${e.id}) ${e.title}`), ...u.emergencies_new.map((e) => `yeni) ${e.title}`)].join('\n') || '(yok)'}`,
+      `AÇIK YAPILACAKLAR:\n${[...todosOpen.filter((t) => !u.todos_done.some((d) => d.id === t.id)).map((t) => `${t.id}) ${t.text}${t.due ? ` (son tarih ${t.due})` : ''}`), ...u.todos_new.map((t) => `yeni) ${t.text}`)].join('\n') || '(yok)'}`,
+      `ALINACAKLAR:\n${[...toBuyOpen.map((p) => `${p.id}) ${p.item}${p.quantity ? ` (${p.quantity})` : ''}`), ...u.to_buy.map((p) => `yeni) ${p.item}`)].join('\n') || '(yok)'}`,
+      `STOK:\n${stock.join('\n') || '(yok)'}`,
+      `BU GRUBUN DURUMLARI:\n${statuses.slice(0, 40).map((s) => `${s.subject}: ${s.state}`).join('\n') || '(yok)'}`,
+      `ÖNCEKİ MESAJLAR:\n${store.messagesBefore(groupJid, m.ts, 6).map((x) => `[${hhmm(x.ts)}] ${x.sender}: ${x.text}`).join('\n') || '(yok)'}`,
+      `YENİ MESAJ (${m.sender}, ${hhmm(m.ts)}): ${m.text}`,
+    ].join('\n\n');
+    const learned = similarExamples(m.text, examples).flatMap((e) => [{ role: 'user', content: e.ctx }, { role: 'assistant', content: JSON.stringify(toModel(JSON.parse(e.output))) }]);
+    const raw = await ollamaChat(SMART_SYSTEM, ctx, SMART_SCHEMA, [...SMART_SHOTS, ...learned], Number(process.env.OLLAMA_CTX || 8192));
+    const pm = SmartModel.safeParse(raw);
+    if (!pm.success) { console.warn('[AI] Model yanıtı atlandı:', pm.error.issues[0]?.message); continue; }
+    // Uydurma engeli: stok/durum/alım kaydının konusu mesajda (ya da numarasıyla verilen kayıtta) geçmeli.
+    // Yazım hatasına dayanıklı: kelimelerin ilk 4 harfi yeter ("tornavda" ~ "Tornavida").
+    const msgFold = fold(m.text);
+    const inMsg = (konu) => foldWords(konu || '').some((w) => msgFold.includes(w.slice(0, 4)));
+    parsed0: {
+      const before = raw?.kayitlar?.length ?? 0;
+      pm.data.kayitlar = pm.data.kayitlar.filter((k) => {
+        const t = GERI[k.tur];
+        if (!['durum', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak'].includes(t) && !(t === 'alindi' && !k.no)) return true;
+        return inMsg(k.konu);
+      });
+      if (pm.data.kayitlar.length < before) console.log('[AI] Mesajda geçmeyen konu atlandı:', m.text.slice(0, 60));
+    }
+    const parsed = { data: { anlam: pm.data.anlam, kayitlar: pm.data.kayitlar.map((k) => ({ ...k, tur: GERI[k.tur] })) } };
+    // Modelin kendi verdiği bilgilerle çelişen etiketleri düzelt (kelime aramadan, mantıkla)
+    for (const k of parsed.data.kayitlar) {
+      if (k.tur === 'stok_bitti' && k.miktar > 0) k.tur = 'stok_miktar';      // "bitti" ama miktar 3 -> 3 kaldı
+      if (k.tur === 'stok_miktar' && k.miktar === 0) { k.tur = 'stok_bitti'; k.miktar = null; }
+      if (k.tur === 'gorev' && k.no && todoById.has(k.no)) k.tur = k.son_tarih ? 'gorev_tarih' : 'gorev_yapildi';
+    }
+    const { anlam, kayitlar } = parsed.data;
+    if (process.env.BALTA_DEBUG) console.log('[AI-DEBUG]', m.text.slice(0, 50), '=>', anlam, JSON.stringify(kayitlar));
+    const detail = `${m.sender}: ${m.text}`;
+    const dueFromText = dueString(parseDeadline(m.text, new Date(m.ts)));
+    let acilThisMsg = false;
+
+    for (const it of kayitlar) {
+      // "4 adet motor" gibi miktarın konuya karışmasını düzelt
+      let konu = (it.konu || '').trim().replace(/^[\d.,]+\s*/, (q) => { if (it.miktar == null) it.miktar = Number(q.replace(',', '.')); return ''; });
+      const ul = konu.match(new RegExp('^' + UNIT + '\\s+(.+)', 'iu'));
+      if (ul) { konu = ul[2]; it.birim ??= lc(ul[1]); }
+      konu = cap(konu).slice(0, 140);
+      if (!konu && !['acil_cozuldu', 'gorev_yapildi', 'gorev_tarih', 'alindi'].includes(it.tur)) continue;
+      switch (it.tur) {
+        case 'acil': {
+          if (acilThisMsg) break;
+          if (open.some((e) => !u.emergencies_resolved.some((r) => r.id === e.id) && simTitle(e.title, konu)) || u.emergencies_new.some((e) => simTitle(e.title, konu))) break;
+          u.emergencies_new.push({ title: konu.slice(0, 80), detail, severity: it.onem || 'yuksek' });
+          acilThisMsg = true; break;
+        }
+        case 'acil_cozuldu': {
+          const e = openIds.has(it.no) ? open.find((x) => x.id === it.no) : open.find((x) => konu && simTitle(x.title, konu));
+          if (e && !u.emergencies_resolved.some((r) => r.id === e.id)) u.emergencies_resolved.push({ id: e.id, note: detail });
+          break;
+        }
+        case 'durum': {
+          const subject = statuses.find((s) => sameItem(s.subject, konu))?.subject || konu;
+          const i = u.status_updates.findIndex((s) => sameItem(s.subject, subject));
+          const rec = { subject, state: cap((it.durum || 'Güncellendi').trim()).slice(0, 60), detail };
+          if (i >= 0) u.status_updates[i] = rec; else u.status_updates.push(rec);
+          break;
+        }
+        case 'gorev': {
+          const due = dueFromText || cleanDue(it.son_tarih, new Date(m.ts));
+          it.son_tarih = due; // saklanan sonuçta kodun hesapladığı tarih görünsün
+          const ex = todosOpen.find((t) => simTitle(t.text, konu));
+          if (ex) { const d2 = keepTime(due, ex.due); if (d2 && d2 !== ex.due) u.todos_due.push({ id: ex.id, text: ex.text, due: d2 }); break; }
+          if (!u.todos_new.some((t) => simTitle(t.text, konu))) u.todos_new.push({ text: konu, person: m.sender, due });
+          break;
+        }
+        case 'gorev_yapildi': {
+          const t = todoById.get(it.no) || todosOpen.find((x) => konu && simTitle(x.text, konu));
+          if (t && !u.todos_done.some((d) => d.id === t.id)) u.todos_done.push({ id: t.id, text: t.text, note: detail });
+          break;
+        }
+        case 'gorev_tarih': {
+          const t = todoById.get(it.no) || todosOpen.find((x) => konu && simTitle(x.text, konu));
+          const due = t ? keepTime(dueFromText || cleanDue(it.son_tarih, new Date(m.ts)), t.due) : null;
+          it.son_tarih = due || null;
+          if (t && due && due !== t.due) u.todos_due.push({ id: t.id, text: t.text, due });
+          break;
+        }
+        case 'stok_miktar': if (it.miktar != null) pushStock({ item: canon(konu), change: 'set', quantity: it.miktar, unit: it.birim ? lc(it.birim) : null }); break;
+        case 'stok_geldi': pushStock({ item: canon(konu), change: 'add', quantity: it.miktar, unit: it.birim ? lc(it.birim) : null }); break;
+        case 'stok_kullanildi': pushStock({ item: canon(konu), change: 'remove', quantity: it.miktar, unit: it.birim ? lc(it.birim) : null }); break;
+        case 'stok_bitti': pushStock({ item: canon(konu), change: 'out', quantity: null, unit: null }); break;
+        case 'alinacak': {
+          const item = canon(konu);
+          if (toBuyOpen.some((p) => sameItem(p.item, item)) || u.to_buy.some((p) => sameItem(p.item, item))) break;
+          u.to_buy.push({ item, quantity: qtyText(it), person: m.sender, note: null });
+          break;
+        }
+        case 'alindi': {
+          const p = toBuyOpen.find((x) => x.id === it.no);
+          const item = p ? p.item : konu ? canon(konu) : null;
+          if (!item || u.bought.some((x) => sameItem(x.item, item))) break;
+          u.bought.push({ item, quantity: qtyText(it) || p?.quantity || null, person: m.sender, note: null });
+          // Alınan şey stoğa da girer (model ayrıca "stok_geldi" demediyse)
+          if (!kayitlar.some((k) => k.tur === 'stok_geldi' && sameItem(k.konu || '', item))) pushStock({ item, change: 'add', ...parseQty(qtyText(it) || p?.quantity) });
+          break;
+        }
+      }
+    }
+    if (m.id) store.saveAiResult(m.id, compactCtx(ctx), { anlam, kayitlar }); // panelde onay/düzeltme için (tarihler kesinleşmiş hâliyle)
   }
   return u;
 }
@@ -627,7 +869,8 @@ export function apply(groupJid, u) {
   for (const s of u.status_updates) { store.upsertStatus(groupJid, s); done.push(['durum', `${s.subject}: ${s.state}`]); }
   for (const s of u.stock_updates) { store.applyStock(s); done.push(['stok', `${s.item} (${s.change}${s.quantity != null ? ' ' + s.quantity : ''})`]); }
   for (const p of u.to_buy) { store.addToBuy(groupJid, p); done.push(['alinacak', `🛒 ${p.item}${p.quantity ? ' x' + p.quantity : ''}`]); }
-  for (const td of u.todos_new || []) { if (store.addTodo(groupJid, td)) done.push(['gorev', `📝 Yapılacak: ${td.text}`]); }
+  for (const td of u.todos_new || []) { if (store.addTodo(groupJid, td)) done.push(['gorev', `📝 Yapılacak: ${td.text}${td.due ? ' — son tarih: ' + dueLabel(td.due) : ''}`]); }
+  for (const td of u.todos_due || []) { store.setTodoDue(td.id, td.due); done.push(['gorev', `⏰ ${td.text}: son tarih ${td.due ? dueLabel(td.due) : 'kaldırıldı'}`]); }
   for (const td of u.todos_done || []) { store.setTodoDone(td.id, true, td.note); done.push(['gorev_yapildi', `☑ Yapıldı: ${td.text}`]); }
   for (const p of u.bought) { store.markBought(groupJid, p); done.push(['alindi', `✔ Alındı: ${p.item}`]); }
   for (const op of u.admin_ops || []) {

@@ -3,3 +3,9 @@ data/
 .env
 windows/baslat.cmd
 *.log
+
+# Eğitim çıktıları: ekip mesajları içerir, depoya girmez
+balta-hive-egitim.jsonl
+*.gguf
+balta-hive-gguf/
+egitim/__pycache__/

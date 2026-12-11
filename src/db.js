@@ -102,6 +102,22 @@ if (!gcols.includes('allowed_at')) db.exec('ALTER TABLE groups ADD COLUMN allowe
 const mcols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
 if (!mcols.includes('sender_jid')) db.exec('ALTER TABLE messages ADD COLUMN sender_jid TEXT');
 if (!mcols.includes('sender_alt')) db.exec('ALTER TABLE messages ADD COLUMN sender_alt TEXT');
+// Yapılacaklara son tarih: 'YYYY-MM-DD' veya 'YYYY-MM-DDTHH:MM'
+const tcols = db.prepare('PRAGMA table_info(todos)').all().map((c) => c.name);
+if (!tcols.includes('due')) db.exec('ALTER TABLE todos ADD COLUMN due TEXT');
+// Öğrenme: modelin her mesaj için verdiği yanıt ve ekibin onayladığı/düzelttiği örnekler
+if (!mcols.includes('ai_ctx')) db.exec('ALTER TABLE messages ADD COLUMN ai_ctx TEXT');
+if (!mcols.includes('ai_out')) db.exec('ALTER TABLE messages ADD COLUMN ai_out TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS examples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id TEXT UNIQUE,
+  text TEXT NOT NULL,          -- mesajın kendisi (benzer mesaj aramak için)
+  ctx TEXT NOT NULL,           -- modele verilen bağlam (kayıtlar + önceki mesajlar + yeni mesaj)
+  output TEXT NOT NULL,        -- doğru yanıt (JSON: { anlam, kayitlar })
+  kind TEXT NOT NULL,          -- onay | duzeltme
+  author TEXT,
+  created_at INTEGER NOT NULL
+)`);
 db.exec(`
 -- Panel kullanıcıları. Rütbeler: admin, workshop_admin (ikisi aynı yetkide), izleyici (sadece görür)
 CREATE TABLE IF NOT EXISTS users (
@@ -176,8 +192,22 @@ export function markProcessed(ids) {
   const st = db.prepare('UPDATE messages SET processed = 1 WHERE id = ?');
   for (const id of ids) st.run(id);
 }
+export const saveAiResult = (id, ctx, out) => db.prepare('UPDATE messages SET ai_ctx = ?, ai_out = ? WHERE id = ?').run(ctx, JSON.stringify(out), id);
+export const getMessage = (id) => db.prepare('SELECT m.*, g.name AS group_name FROM messages m LEFT JOIN groups g ON g.jid = m.group_jid WHERE m.id = ?').get(id);
+export function saveExample({ messageId, text, ctx, output, kind, author }) {
+  db.prepare(`INSERT INTO examples (message_id, text, ctx, output, kind, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(message_id) DO UPDATE SET output = excluded.output, kind = excluded.kind, author = excluded.author, created_at = excluded.created_at`)
+    .run(messageId, text, ctx, JSON.stringify(output), kind, author || null, now());
+}
+export const listExamples = () => db.prepare('SELECT * FROM examples ORDER BY created_at DESC').all();
+export const deleteExample = (id) => db.prepare('DELETE FROM examples WHERE id = ?').run(id);
+export const exampleStats = () => db.prepare("SELECT COUNT(*) n, COALESCE(SUM(kind = 'duzeltme'), 0) duzeltme, COALESCE(SUM(kind = 'onay'), 0) onay FROM examples").get();
+// Bir mesajdan önceki son mesajlar (yapay zekâ "bunu", "onu" gibi atıfları anlasın diye)
+export const messagesBefore = (groupJid, ts, limit = 6) =>
+  db.prepare('SELECT sender, text, ts FROM messages WHERE group_jid = ? AND ts < ? ORDER BY ts DESC LIMIT ?').all(groupJid, ts, limit).reverse();
 export const recentMessages = (limit = 100) =>
-  db.prepare(`SELECT m.*, g.name AS group_name FROM messages m LEFT JOIN groups g ON g.jid = m.group_jid
+  db.prepare(`SELECT m.id, m.group_jid, m.sender, m.text, m.ts, m.processed, m.ai_out, e.kind AS ex_kind, g.name AS group_name
+              FROM messages m LEFT JOIN groups g ON g.jid = m.group_jid LEFT JOIN examples e ON e.message_id = m.id
               ORDER BY ts DESC LIMIT ?`).all(limit);
 
 // ---------- Kayıtlar ----------
@@ -247,16 +277,17 @@ export const deletePurchase = (id) => db.prepare('DELETE FROM purchases WHERE id
 // ---------- Yapılacaklar ----------
 export const listTodos = () =>
   db.prepare(`SELECT t.*, g.name AS group_name FROM todos t LEFT JOIN groups g ON g.jid = t.group_jid
-              ORDER BY (t.status = 'yapildi'), CASE WHEN t.status = 'yapildi' THEN -t.done_at ELSE t.created_at END LIMIT 200`).all();
+              ORDER BY (t.status = 'yapildi'), CASE WHEN t.status = 'yapildi' THEN -t.done_at END, (t.due IS NULL), t.due, t.created_at LIMIT 200`).all();
 export const openTodos = () => db.prepare(`SELECT * FROM todos WHERE status = 'acik' ORDER BY created_at`).all();
-export function addTodo(groupJid, { text, person }) {
+export function addTodo(groupJid, { text, person, due }) {
   const t = String(text || '').trim();
   if (!t) return null;
-  const dup = db.prepare(`SELECT id FROM todos WHERE status = 'acik' AND text = ? COLLATE NOCASE`).get(t);
-  if (dup) return null;
-  return db.prepare(`INSERT INTO todos (group_jid, text, person, created_at) VALUES (?, ?, ?, ?)`)
-    .run(groupJid || null, t, person || null, now()).lastInsertRowid;
+  const dup = db.prepare(`SELECT id, due FROM todos WHERE status = 'acik' AND text = ? COLLATE NOCASE`).get(t);
+  if (dup) { if (due && !dup.due) setTodoDue(dup.id, due); return null; }
+  return db.prepare(`INSERT INTO todos (group_jid, text, person, created_at, due) VALUES (?, ?, ?, ?, ?)`)
+    .run(groupJid || null, t, person || null, now(), due || null).lastInsertRowid;
 }
+export const setTodoDue = (id, due) => db.prepare('UPDATE todos SET due = ? WHERE id = ?').run(due || null, id);
 export const setTodoDone = (id, done, note) => db.prepare(
   `UPDATE todos SET status = ?, done_at = ?, done_note = ? WHERE id = ?`).run(done ? 'yapildi' : 'acik', done ? now() : null, done ? (note || null) : null, id);
 export const deleteTodo = (id) => db.prepare('DELETE FROM todos WHERE id = ?').run(id);

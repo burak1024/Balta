@@ -24,6 +24,12 @@ if ! command -v ollama >/dev/null; then
 fi
 MODEL=$(grep -E '^OLLAMA_MODEL=' .env 2>/dev/null | cut -d= -f2)
 MODEL=${MODEL:-qwen2.5:3b}
+# Pi'de 7B model çok yavaş: 8 GB altı bellekte küçük modele geç (kural modu)
+MEM_GB=$(awk '/MemTotal/ {print int($2/1024/1024)}' /proc/meminfo)
+if [ "${MEM_GB:-0}" -lt 8 ] && [ "$MODEL" != "qwen2.5:3b" ]; then
+  echo ">> Bellek ${MEM_GB} GB: Pi için küçük model (qwen2.5:3b) seçildi"
+  MODEL=qwen2.5:3b; sed -i "s/^OLLAMA_MODEL=.*/OLLAMA_MODEL=$MODEL/" .env
+fi
 echo ">> Yapay zekâ modeli indiriliyor: $MODEL (yaklaşık 2 GB, biraz sürebilir)..."
 ollama pull "$MODEL"
 

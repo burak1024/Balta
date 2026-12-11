@@ -65,8 +65,8 @@ if ($envText -notmatch '(?m)^EKRAN_ANAHTARI=\S+') {
     [IO.File]::WriteAllText((Join-Path $dir '.env'), $envText, (New-Object Text.UTF8Encoding $false))
 }
 $model = (Select-String -Path '.env' -Pattern '^OLLAMA_MODEL=(.+)$' | Select-Object -First 1).Matches.Groups[1].Value
-if (-not $model) { $model = 'qwen2.5:3b' }
-Write-Host ">> Yapay zekâ modeli hazırlanıyor: $model (ilk seferde yaklaşık 2 GB iner)..." -ForegroundColor Yellow
+if (-not $model) { $model = 'qwen2.5:7b' }
+Write-Host ">> Yapay zekâ modeli hazırlanıyor: $model (ilk seferde birkaç GB iner, internet hızına göre sürebilir)..." -ForegroundColor Yellow
 try { Invoke-RestMethod http://127.0.0.1:11434/api/version -TimeoutSec 2 | Out-Null }
 catch { Start-Process $ollama -ArgumentList 'serve' -WindowStyle Hidden; Start-Sleep 5 }
 Invoke-Native $ollama @('pull', $model)

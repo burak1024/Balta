@@ -169,21 +169,29 @@ sudo systemctl stop balta       # durdur
 
 WhatsApp oturumunu sıfırlamak için: `sudo systemctl stop balta && rm -rf data/wa-auth && sudo systemctl start balta`
 
-## Yapay zekâ: ücretsiz ve Pi'nin içinde
+## Yapay zekâ: ücretsiz ve bilgisayarın içinde
 
-Varsayılan olarak Balta, Pi üzerinde çalışan yerel bir model kullanır (Ollama + `qwen2.5:3b`). Kurulum betiği bunu kendisi kurar.
+Balta Hive bilgisayarda çalışan yerel bir model kullanır (Ollama). Kurulum betiği modeli kendisi indirir.
 
-- **Ücretsiz:** API anahtarı, abonelik veya kredi kartı gerekmez.
-- **Gizli:** Mesajlar Pi'den hiç çıkmaz, hiçbir şirkete gönderilmez.
-- **Nasıl çalışır:** Her mesaj tek tek küçük modele sorulur. Modelin hatalarını azaltmak için Türkçe kalıp kuralları da kullanılır: "bitti", "12 torba kaldı", "kullandık", "aldım", "tamir edildi / çözüldü" gibi. Aynı ürünün farklı yazılışları ("Boya", "Boyalar") tek kayıtta birleştirilir. Selamlaşma ve emoji gibi bilgi içermeyen mesajlar modele hiç gönderilmez.
-- **Sınırı:** Bu küçük bir model. Alışılmadık cümlelerde bilgi kaçırabilir veya yanlış sınıflandırabilir; kayıtları panelden düzeltebilir ya da silebilirsiniz. Daha isabetli ama ücretli bir seçenek olarak `AI_PROVIDER=claude` kullanılabilir.
+- **Ücretsiz ve gizli:** API anahtarı, abonelik yok; mesajlar bilgisayardan çıkmaz.
+- **Anlama modu (varsayılan, `qwen2.5:7b`):** Model her mesajı, grubun mevcut kayıtlarını (açık aciller, yapılacaklar, alınacaklar, stok, durumlar), önceki birkaç mesajı ve takvimi birlikte okur; nereye yazılacağına kendisi karar verir. "Acil", "stok", "durum" gibi kelimeler gerekmez: "atölyenin arkasından duman geliyor" acil açar, "tamam duman geçti" kapatır, "CNC garip ses yapıyor kimse kullanmasın" CNC'yi arızalı yapar, "pazartesiye kadar şasiyi bitirmemiz lazım" son tarihli bir görev açar, "onu da stoğa yazın" önceki mesajdaki ürünü stoğa ekler. 6 GB ekran kartı (RTX 3050/3060) ve 16 GB RAM için tasarlandı; bir mesaj birkaç saniyede işlenir.
+- **Kural modu (`qwen2.5:3b`):** Raspberry Pi gibi zayıf cihazlar için. Küçük model + Türkçe kalıp kuralları.
+- **Öğrenir:** Paneldeki **👍 Doğru / ✎ Düzelt** ile öğretilen örnekler benzer mesajlarda örnek alınır. Yeterli örnek birikince model gerçekten eğitilebilir: [egitim/README.md](egitim/README.md).
+
+## Yapılacaklar ve son tarihler
+
+- Gruba yazılan "cumaya kadar", "yarın sabah", "haftaya salı", "15 aralık", "saat 5'e kadar", "3 gün içinde", "ay sonuna kadar" gibi ifadeler son tarih olur. Tarih hesabı kodda yapılır, model gün saymakta yanılsa bile tarih doğru çıkar.
+- "Sunumu cumaya kaydırdık" gibi mesajlar mevcut işin tarihini değiştirir; "şasi kaynakları bitti" işi kapatır.
+- Panelde yaklaşan işler sarı, geciken işler kırmızı görünür; işler son tarihe göre sıralanır. ⏰ düğmesiyle tarih değiştirilebilir (örn. `14.12 17:00`, `yarın`, `cuma`).
 
 ## Ayarlar (.env)
 
 | Değişken | Açıklama | Varsayılan |
 |---|---|---|
 | `AI_PROVIDER` | `ollama` (ücretsiz, yerel) veya `claude` (ücretli) | `ollama` |
-| `OLLAMA_MODEL` | Yerel model | `qwen2.5:3b` |
+| `OLLAMA_MODEL` | Yerel model | `qwen2.5:7b` (Pi: `qwen2.5:3b`) |
+| `ANLAMA` | `akilli` (anlama) / `kural` | modele göre otomatik |
+| `OGRENME_ORNEK` | Her mesajda bakılacak öğretilmiş örnek sayısı | `4` |
 | `BATCH_SECONDS` | Analiz aralığı (sn) | `120` |
 | `PORT` | Panel portu | `8080` |
 | `PANEL_PASSWORD` | Panel şifresi | (boşsa şifresiz) |
