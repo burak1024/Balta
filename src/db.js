@@ -75,6 +75,17 @@ CREATE TABLE IF NOT EXISTS purchases (
   done_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_jid TEXT,
+  text TEXT NOT NULL,
+  person TEXT,
+  status TEXT NOT NULL DEFAULT 'acik',   -- acik | yapildi
+  created_at INTEGER NOT NULL,
+  done_at INTEGER,
+  done_note TEXT
+);
+
 CREATE TABLE IF NOT EXISTS log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   group_jid TEXT,
@@ -210,6 +221,23 @@ export function markBought(groupJid, { item, quantity, person, note }) {
 export const setPurchaseStatus = (id, status) =>
   db.prepare('UPDATE purchases SET status = ?, done_at = ? WHERE id = ?').run(status, status === 'alindi' ? now() : null, id);
 export const deletePurchase = (id) => db.prepare('DELETE FROM purchases WHERE id = ?').run(id);
+
+// ---------- Yapılacaklar ----------
+export const listTodos = () =>
+  db.prepare(`SELECT t.*, g.name AS group_name FROM todos t LEFT JOIN groups g ON g.jid = t.group_jid
+              ORDER BY (t.status = 'yapildi'), CASE WHEN t.status = 'yapildi' THEN -t.done_at ELSE t.created_at END LIMIT 200`).all();
+export const openTodos = () => db.prepare(`SELECT * FROM todos WHERE status = 'acik' ORDER BY created_at`).all();
+export function addTodo(groupJid, { text, person }) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const dup = db.prepare(`SELECT id FROM todos WHERE status = 'acik' AND text = ? COLLATE NOCASE`).get(t);
+  if (dup) return null;
+  return db.prepare(`INSERT INTO todos (group_jid, text, person, created_at) VALUES (?, ?, ?, ?)`)
+    .run(groupJid || null, t, person || null, now()).lastInsertRowid;
+}
+export const setTodoDone = (id, done, note) => db.prepare(
+  `UPDATE todos SET status = ?, done_at = ?, done_note = ? WHERE id = ?`).run(done ? 'yapildi' : 'acik', done ? now() : null, done ? (note || null) : null, id);
+export const deleteTodo = (id) => db.prepare('DELETE FROM todos WHERE id = ?').run(id);
 
 export function addLog(groupJid, kind, text) {
   db.prepare('INSERT INTO log (group_jid, kind, text, ts) VALUES (?, ?, ?, ?)').run(groupJid, kind, text, now());

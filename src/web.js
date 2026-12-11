@@ -50,6 +50,7 @@ export function startWeb({ processPending, live = {} }) {
       statuses: store.listStatuses(),
       stock: store.listStock(),
       purchases: store.listPurchases(),
+      todos: store.listTodos(),
       log: store.listLog(),
       groups: store.listGroups(),
       messages: store.recentMessages(80),
@@ -99,6 +100,16 @@ export function startWeb({ processPending, live = {} }) {
   app.post('/api/purchases/:id/status', (req, res) => { store.setPurchaseStatus(id(req), req.body.status === 'alindi' ? 'alindi' : 'alinacak'); res.json({ ok: true }); });
   app.delete('/api/purchases/:id', (req, res) => { store.deletePurchase(id(req)); res.json({ ok: true }); });
   app.delete('/api/stock/:id', (req, res) => { store.deleteStock(id(req)); res.json({ ok: true }); });
+  // Yapılacaklar: elle ekle (bilgisayardan), yapıldı işaretle (bilgisayar veya Pi ekranı), sil
+  app.post('/api/todos', (req, res) => {
+    const text = String(req.body?.text || '').trim().slice(0, 200);
+    if (!text) return res.status(400).json({ error: 'Boş olamaz' });
+    store.addTodo(null, { text, person: 'Panel' });
+    store.addLog(null, 'gorev', `📝 Yapılacak (panelden): ${text}`);
+    res.json({ ok: true });
+  });
+  app.post('/api/todos/:id/done', (req, res) => { store.setTodoDone(id(req), !!req.body?.done, req.body?.done ? 'Panelden işaretlendi' : null); res.json({ ok: true }); });
+  app.delete('/api/todos/:id', (req, res) => { store.deleteTodo(id(req)); res.json({ ok: true }); });
   app.delete('/api/statuses/:id', (req, res) => { store.deleteStatus(id(req)); res.json({ ok: true }); });
   app.post('/api/process-now', async (req, res) => { await processPending(); res.json({ ok: true }); });
 

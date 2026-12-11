@@ -3,12 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Balta</title>
+<title>Balta Robotics · Takip</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="theme-color" content="#010101">
 <style>
-  :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --text:#e8e6e1; --muted:#9a9ca3;
-          --accent:#e0893a; --red:#e5484d; --green:#46a758; --yellow:#e2b93b; }
+  /* Balta Robotics marka renkleri: altın #cb8e00, açık gri #dcdcdc, siyah #010101 */
+  :root { --bg:#010101; --card:#121212; --line:#2a2a2a; --text:#dcdcdc; --muted:#8f8f8f;
+          --accent:#cb8e00; --red:#e5484d; --green:#46a758; --yellow:#e2b93b; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  /* Başlıklar: markadaki Decalotype yazı tipine yakın, sıkışık kalın yazı tipleri */
+  section h2, nav button, .brand-sub, #clock { font-family:"Bahnschrift", "Bahnschrift SemiCondensed", "Roboto Condensed", "Arial Narrow", "DejaVu Sans Condensed", sans-serif; }
+  section h2 { text-transform:uppercase; letter-spacing:.6px; }
+  section h2 .count { text-transform:none; letter-spacing:0; }
+  .brand { display:flex; align-items:center; gap:10px; margin:0; }
+  .brand .axe { height:34px; width:auto; display:block; }
+  .brand .word { height:22px; width:auto; display:block; }
+  .brand-sub { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:2px; text-transform:uppercase; white-space:nowrap; }
+  header { border-bottom:2px solid var(--accent) !important; }
+  section { border-top:2px solid var(--line); }
+  #acil { border-top-color:var(--red); }
+  #todos, #alinacak { border-top-color:var(--accent); }
   header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
   header h1 { margin:0; font-size:20px; letter-spacing:.5px; }
   header h1 span { color:var(--accent); }
@@ -49,6 +65,13 @@
   .err { color:var(--red); font-size:13px; }
   time { color:var(--muted); font-size:12px; white-space:nowrap; }
   nav .s, #wa .short { display:none; }
+  .todo-add { display:flex; gap:8px; margin:4px 0 10px; }
+  .todo-add input { flex:1; background:#111; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
+  .chk { width:34px; height:34px; flex:none; border-radius:8px; border:2px solid var(--muted); background:none; color:var(--green); font-size:20px; font-weight:700; cursor:pointer; line-height:1; }
+  .done .chk { border-color:var(--green); background:var(--green); color:#fff; }
+  body.kiosk .todo-add { display:none; }
+  body.kiosk .chk { width:48px; height:48px; font-size:26px; }
+  body.kiosk #todos .row .main { font-size:18px; }
   .badge { display:inline-block; min-width:20px; padding:0 6px; margin-left:6px; border-radius:99px; background:var(--line); color:var(--text); font-size:12px; font-weight:700; text-align:center; }
   .badge.red { background:var(--red); color:#fff; }
   .badge:empty { display:none; }
@@ -67,6 +90,11 @@
                overscroll-behavior:none; touch-action:pan-y; font-size:16px; -webkit-tap-highlight-color:transparent; }
   body.kiosk header { padding:0 10px; height:46px; flex:none; gap:8px; }
   body.kiosk header h1 { font-size:18px; }
+  body.kiosk .brand .axe { height:30px; }
+  body.kiosk .brand .word { height:18px; }
+  body.kiosk .brand-sub { font-size:11px; letter-spacing:1.5px; }
+  @media (max-width: 700px) { .brand-sub { display:none; } }
+  body.kiosk.alarm .brand-sub { color:#fff; }
   body.kiosk #wa { font-size:14px; }
   body.kiosk #wa .long { display:none; }
   body.kiosk #wa .short { display:inline; }
@@ -119,13 +147,14 @@
 </head>
 <body>
 <header>
-  <h1>🪓 <span>Balta</span></h1>
+  <h1 class="brand" title="Balta Robotics"><img class="axe" src="img/balta-simge.png" alt=""><img class="word" src="img/balta-yazi.png" alt="BALTA"><span class="brand-sub">Robotics · FRC 10213</span></h1>
   <div id="wa"><span class="dot"></span>…</div>
   <div id="clock"></div>
 </header>
 <nav id="tabs">
   <button data-t="panel" class="on"><span class="l">Panel</span><span class="s">Panel</span><span class="badge red" id="b-acil"></span></button>
   <button data-t="alim"><span class="l">Alınacak / Alınan</span><span class="s">🛒 Alınacak</span><span class="badge" id="b-alim"></span></button>
+  <button data-t="yapilacak"><span class="l">✅ Yapılacaklar</span><span class="s">✅ Yapılacak</span><span class="badge" id="b-todo"></span></button>
   <button data-t="gunluk"><span class="l">Günlük</span><span class="s">Günlük</span></button>
   <button data-t="mesaj"><span class="l">Mesajlar</span><span class="s">Mesajlar</span></button>
   <button data-t="gruplar"><span class="l">Gruplar</span><span class="s">Gruplar</span></button>
@@ -144,6 +173,7 @@
     <section id="alinacak"></section>
     <section id="alinan"></section>
   </div>
+  <div data-p="yapilacak" class="hidden"><section id="todos"></section></div>
   <div data-p="gunluk" class="hidden"><section id="log"></section></div>
   <div data-p="mesaj" class="hidden"><section id="msgs"></section></div>
   <div data-p="gruplar" class="hidden"><section id="groups"></section></div>
@@ -235,6 +265,21 @@ function render(s) {
       <button class="x" title="Sil" onclick="confirm('Silinsin mi?') && api('/api/purchases/${p.id}','DELETE')">×</button></div>`;
   $('#alinacak').innerHTML = head('🛒 Alınacaklar', toBuy.length) + (toBuy.map((p) => pRow(p, false)).join('') || empty('Liste boş'));
   $('#alinan').innerHTML = head('✔ Alınanlar', bought.length) + (bought.map((p) => pRow(p, true)).join('') || empty('Henüz yok'));
+
+  const todoOpen = s.todos.filter((x) => x.status === 'acik');
+  const todoDone = s.todos.filter((x) => x.status === 'yapildi').slice(0, 15);
+  $('#b-todo').textContent = todoOpen.length || '';
+  const tRow = (x, done) => `<div class="row ${done ? 'done' : ''}">
+      <button class="chk" title="${done ? 'Geri al' : 'Yapıldı'}" onclick="api('/api/todos/${x.id}/done','POST',{done:${!done}})">${done ? '✓' : ''}</button>
+      <div class="main">${esc(x.text)}<div class="sub">${esc(x.person || '')}${x.group_name ? ' · ' + esc(x.group_name) : ''} · ${ago(done ? x.done_at : x.created_at)}${done && x.done_note ? ' · ' + esc(x.done_note) : ''}</div></div>
+      <button class="x" title="Sil" onclick="confirm('Silinsin mi?') && api('/api/todos/${x.id}','DELETE')">×</button></div>`;
+  if (!document.activeElement || document.activeElement.id !== 'todoinput') {
+    $('#todos').innerHTML = head('✅ Yapılacaklar', todoOpen.length) +
+      `<form class="todo-add" onsubmit="event.preventDefault(); const v=this.t.value.trim(); if(v){ api('/api/todos','POST',{text:v}); this.t.value=''; }">
+        <input id="todoinput" name="t" placeholder="Yeni iş yazın (gruba yazılanlar da otomatik eklenir)" autocomplete="off"><button class="btn">Ekle</button></form>` +
+      (todoOpen.map((x) => tRow(x, false)).join('') || empty('Yapılacak iş yok 👍')) +
+      (todoDone.length ? `<h2 style="margin-top:14px">☑ Yapılanlar <span class="count">son ${todoDone.length}</span></h2>` + todoDone.map((x) => tRow(x, true)).join('') : '');
+  }
 
   $('#log').innerHTML = head('Balta günlüğü', '', '') +
     (s.log.map((l) => `<div class="row"><div class="main">${esc(l.text)}<div class="sub">${esc(l.group_name)}</div></div><time>${ago(l.ts)}</time></div>`).join('') || empty('Henüz kayıt yok'));

@@ -1,5 +1,6 @@
 // Balta - Mesajları yapay zekâ ile analiz edip yapılandırılmış güncellemeler çıkarır
 // Varsayılan: Pi üzerinde ÜCRETSİZ yerel model (Ollama). İsteğe bağlı: Claude API (AI_PROVIDER=claude).
+import { fixTypos, fold, lev } from './yazim.js';
 import { z } from 'zod';
 import * as store from './db.js';
 import { spawn } from 'node:child_process';
@@ -90,7 +91,7 @@ const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
 
 const Item = z.object({
-  tur: z.enum(['acil', 'acil_cozuldu', 'durum', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak', 'alindi']),
+  tur: z.enum(['acil', 'acil_cozuldu', 'durum', 'gorev', 'stok_miktar', 'stok_geldi', 'stok_kullanildi', 'stok_bitti', 'alinacak', 'alindi']),
   konu: z.string(),
   durum: z.string().nullable(),
   miktar: z.number().nullable(),
@@ -104,6 +105,7 @@ const LOCAL_SYSTEM = `Bir iş yeri WhatsApp grubundaki TEK bir mesajı okuyup i�
 - acil: şu an olan tehlikeli/acil olay (kaza, yaralanma, yangın, su/gaz kaçağı, boru patlaması, iş durduran arıza). Bir şeyin bitmesi veya tamir edilmesi ACİL DEĞİLDİR.
 - acil_cozuldu: listedeki açık bir acil durumun çözüldüğü söyleniyor. acil_no alanına listedeki numarayı yaz.
 - durum: bir iş/ekipman/yerin durumu (örn. jeneratör çalışıyor, beton döküldü). "durum" alanına kısa durumu yaz.
+- gorev: yapılması gereken bir iş / hatırlatma (örn. "yarın kalıplar sökülsün", "Ali jeneratöre baksın", "cuma toplantı var unutmayın"). Satın alma ise "alinacak" kullan.
 - stok_miktar: elde ne kadar KALDIĞI söyleniyor (örn. "12 torba kaldı").
 - stok_geldi: depoya mal geldi/kondu.
 - stok_kullanildi: maldan kullanıldı.
@@ -142,6 +144,10 @@ const FEW_SHOT = [
     { tur: 'durum', konu: 'Forklift', durum: 'Arızalı', miktar: n, birim: n, acil_no: n }]],
   ['Ali merdivenden düştü bacağı kanıyor', [
     { tur: 'acil', konu: 'Ali merdivenden düştü, yaralı', durum: n, miktar: n, birim: n, acil_no: n }]],
+  ['Yarın sabah kalıplar sökülsün unutmayın', [
+    { tur: 'gorev', konu: 'Kalıplar sökülecek', durum: n, miktar: n, birim: n, acil_no: n }]],
+  ['Ali jeneratörün yağına baksın', [
+    { tur: 'gorev', konu: 'Jeneratörün yağına bakılacak', durum: n, miktar: n, birim: n, acil_no: n }]],
   ['Akşam maç var mı?', []],
 ].flatMap(([q, a]) => [
   { role: 'user', content: `AÇIK ACİL DURUMLAR:\n(yok)\n\nMESAJ (Örnek): ${q}` },
@@ -217,6 +223,10 @@ const sameItem = (a, b) => {
   const A = letters(a), B = letters(b);
   if (!A || !B) return false;
   if (A === B) return true;
+  // Yazım hatası toleransı: "tornavda" ~ "tornavida", "cimento" ~ "çimento"
+  const fA = fold(A), fB = fold(B);
+  if (fA === fB) return true;
+  if (Math.min(fA.length, fB.length) >= 5 && fA[0] === fB[0] && lev(fA, fB, 2) <= (Math.min(fA.length, fB.length) >= 8 ? 2 : 1)) return true;
   if (Math.min(A.length, B.length) >= 3 && (A.startsWith(B) || B.startsWith(A))) return true;
   return A.length > 4 && B.length > 4 && A.slice(0, 4) === B.slice(0, 4);
 };
@@ -231,6 +241,20 @@ const BOUGHT = /(ald[ıi]m|ald[ıi]k|al[ıi]nd[ıi]|getirdim|getirdik|sat[ıi]n 
 // Komut: "stoğa ekle(nsin)", "stok kaydına ekle", "listeye yaz", "alınacaklara ekle"...
 const CMD_VERB = /(ekle|ekleyin|eklensin|eklenmeli|kaydet|kaydedin|kaydedilsin|yaz|yaz[ıi]n|yaz[ıi]ls[ıi]n|gir|girin|girilsin|i[şs]le|i[şs]lensin|d[üu][şs]|d[üu][şs][üu]n|d[üu][şs][üu]ls[üu]n)(?!\p{L})/u;
 const CMD_STOCK = /(sto[kğg]\p{L}*|depo\p{L}*|envanter\p{L}*)/u;
+const CMD_TODO = /(yap[ıi]lacak(?:lar|lara|lar[ıi]n|lar listesine)\p{L}*|to ?do|g[öo]revlere|g[öo]rev listesine)/u;
+// Yapılacak iş bildiren ifadeler ("sökülsün", "yapılacak", "unutmayın", "baksın"...)
+const TODO = /(yap[ıi]lacak|yap[ıi]ls[ıi]n|yap[ıi]lmal[ıi]|unutmay[ıi]n|unutma(?!\p{L})|hat[ıi]rlat|\p{L}{2,}(?:[ıiuü]ls[ıiuü]n|[ıiuü]lmal[ıi]|[ıiuü]lecek|[ıiuü]lacak|[ıiuü]ns[ıiuü]n)(?!\p{L})|baks[ıi]n|bak[ıi]ls[ıi]n|halledin|halletsin|ilgilensin|ara(?:s[ıi]n|y[ıi]n)(?!\p{L}))/u;
+// Bir işin yapıldığını bildiren ifadeler ("söküldü", "yapıldı", "hallettik"...)
+const TODO_DONE = /(yap[ıi]ld[ıi]|yapt[ıi]k|yapt[ıi]m|bitti|bitirdi|tamamland|tamamlad|halloldu|hallettik|hallettim|\p{L}{2,}[ıiuü]ld[ıiuü](?!\p{L})|bakt[ıi]m|bakt[ıi]k|bak[ıi]ld[ıi]|arand[ıi]|arad[ıi]m)/u;
+const TODO_STOP = new Set(['yarın', 'bugün', 'sabah', 'akşam', 'öğle', 'unutmayın', 'unutma', 'lütfen', 'hemen', 'yapılacak', 'yapılsın', 'gerek', 'gerekiyor', 'olarak', 'için', 'kadar', 'sonra', 'önce']);
+const todoText = (text) => cap(text.trim()
+  .replace(/^(yap[ıi]lacak(lar)?|g[öo]rev|not|hat[ıi]rlatma|to ?do)\s*[:,-]\s*/iu, '')
+  .replace(/\s*(unutmay[ıi]n|unutma|l[üu]tfen)[.!]*\s*$/iu, '')
+  .replace(/[.!]+$/, '')).slice(0, 140);
+const sigWords = (t) => lc(t).split(/[^\p{L}]+/u).filter((w) => w.length >= 4 && !TODO_STOP.has(w));
+const COMMON_ITEMS = ['Çimento', 'Çivi', 'Çekiç', 'Çakıl', 'Çuval', 'Eldiven', 'Kürek', 'Matkap', 'Matkap ucu', 'Tornavida', 'Vida', 'Dübel', 'Boya', 'Fırça',
+  'Rulo', 'Kablo', 'Priz', 'Sigorta', 'Ampul', 'Kum', 'Demir', 'Tuğla', 'Briket', 'Alçı', 'Sıva', 'Silikon', 'Köpük', 'Bant', 'Somun', 'Cıvata', 'Pense',
+  'Testere', 'Baret', 'Yelek', 'Gözlük', 'Maske', 'Şerit metre', 'Su', 'Mazot', 'Benzin', 'Yağ', 'Kereste', 'Tahta', 'Kontrplak', 'Seramik', 'Fayans', 'Derz', 'Yapıştırıcı'];
 const CMD_BUY = /(al[ıi]nacak\p{L}*|al[ıi][şs]veri[şs]\p{L}*|listey?\p{L}*|sipari[şs]\p{L}*)/u;
 const CMD_REMOVE = /(d[üu][şs]|[çc][ıi]kar|[çc][ıi]kart)/u;
 const CMD_FILLER = new Set(['stok', 'stoğa', 'stoga', 'stoka', 'stoktan', 'stoğun', 'kaydına', 'kaydına', 'kayda', 'kayıt', 'kaydı', 'listeye', 'liste', 'listesine', 'alınacaklara', 'alınacak', 'alınacaklar', 'depoya', 'depo', 'envantere', 'bunu', 'bunları', 'şunu', 'onu', 'onları', 'de', 'da', 'lütfen', 'balta', 'hepsini', 'hepsi', 'olarak', 'diye', 've', 'ile', 'bu', 'şu', 'o']);
@@ -239,6 +263,7 @@ const onlyCommand = (t) => t.split(/[^\p{L}\d]+/u).filter(Boolean).every((w) => 
 // Miktar metninden sayı + birim: "1 tane" -> {1, tane}
 const parseQty = (q) => { const m = String(q ?? '').match(/(\d+(?:[.,]\d+)?)\s*(\p{L}+)?/u); return m ? { quantity: Number(m[1].replace(',', '.')), unit: m[2] || null } : { quantity: null, unit: null }; };
 // Her grubun son bahsettiği ürünler ("stoğa eklensin" gibi komutlar bunlara uygulanır)
+const lastText = new Map();  // groupJid -> { ts, text } (komutlar önceki mesaja atıf yapabilsin)
 const lastItems = new Map(); // groupJid -> { ts, sender, items: [{ item, quantity, unit, stocked }] }
 // "acil" denmese de tehlike bildiren ifadeler
 const DANGER = /(su bast|sular? (bas|akıyor)|yang[ıi]n|duman (var|ç[ıi]k)|alev|patlad|patlama|ka[çc]a[kğg]|gaz koku|s[ıi]z[ıi]nt[ıi]|yaraland|yaral[ıi]|kan[ıi]yor|d[üu][şs]t[üu]|bay[ıi]ld|bayg[ıi]n|elektrik [çc]arp|[çc][öo]kt[üu]|[çc][öo]k[üu]yor|tehlike|girmeyin|girmesin|yakla[şs]may[ıi]n|ambulans|itfaiye|kaza (oldu|ge[çc]ir)|s[ıi]k[ıi][şs]t[ıi])/u;
@@ -283,15 +308,17 @@ function ruleStock(text) {
 }
 
 async function analyzeLocal(groupJid, messages) {
-  const u = { emergencies_new: [], emergencies_resolved: [], status_updates: [], stock_updates: [], to_buy: [], bought: [], summary: '', notes: [] };
+  const u = { emergencies_new: [], emergencies_resolved: [], status_updates: [], stock_updates: [], to_buy: [], bought: [], summary: '', notes: [], todos_new: [], todos_done: [] };
   const open = store.openEmergencies();
   const openText = open.length ? open.map((e) => `${e.id}) ${e.title}`).join('\n') : '(yok)';
   const openIds = new Set(open.map((e) => e.id));
   const toBuyOpen = store.listPurchases().filter((p) => p.status === 'alinacak');
+  const todosOpen = store.openTodos();
   const same = sameItem;
   // Ürün adlarını mevcut kayıtlarla birleştir (aynı ürün tek satırda kalsın)
   const known = [...store.listStock().map((x) => x.item), ...store.listPurchases().map((x) => x.item)];
   const knownStock = new Set(known);
+  known.push(...COMMON_ITEMS);
   const canon = (name) => {
     const nm = singular(name);
     const k = known.find((x) => sameItem(x, nm));
@@ -306,9 +333,20 @@ async function analyzeLocal(groupJid, messages) {
   };
   const resolve = (id, m) => { if (openIds.has(id) && !u.emergencies_resolved.some((r) => r.id === id)) u.emergencies_resolved.push({ id, note: `${m.sender}: ${m.text}` }); };
 
-  for (const m of messages) {
+  for (const orig of messages) {
+    const m = { ...orig, text: fixTypos(orig.text) };
     if (TRIVIAL.test(m.text.trim())) continue;
     const t = lc(m.text);
+    // "yapılacaklara ekle: iskele kontrol edilsin" / sadece "yapılacaklara ekle" (önceki mesaj)
+    if (CMD_TODO.test(t) && CMD_VERB.test(t)) {
+      const rest = m.text.replace(new RegExp(CMD_TODO.source, 'giu'), ' ').replace(new RegExp(CMD_VERB.source, 'giu'), ' ')
+        .split(/\s+/).filter((w) => w && !['lütfen', 'balta', 'bunu', 'şunu', 'de', 'da'].includes(lc(w).replace(/[^\p{L}\d]/gu, ''))).join(' ').replace(/^[\s:,-]+|[\s:,.!-]+$/g, '');
+      const prev = lastText.get(groupJid);
+      const text = rest.length >= 3 ? todoText(rest) : (prev && m.ts - prev.ts < 30 * 60_000 ? todoText(prev.text) : null);
+      if (text) u.todos_new.push({ text, person: m.sender });
+      else u.notes.push(`${m.sender}: "${m.text}" — neyin ekleneceği anlaşılamadı`);
+      continue;
+    }
     const isCmd = CMD_VERB.test(t) && (CMD_STOCK.test(t) || CMD_BUY.test(t));
     const cmdTarget = isCmd ? (CMD_STOCK.test(t) ? 'stok' : 'liste') : null;
     if (isCmd && onlyCommand(t)) {
@@ -326,7 +364,7 @@ async function analyzeLocal(groupJid, messages) {
       }
       continue;
     }
-    const before = { stock: u.stock_updates.length, buy: u.to_buy.length, bought: u.bought.length };
+    const before = { emergencies: u.emergencies_new.length, stock: u.stock_updates.length, buy: u.to_buy.length, bought: u.bought.length };
     const resolvedMsg = RESOLVED.test(t);
     const raw = await ollamaChat(LOCAL_SYSTEM, `AÇIK ACİL DURUMLAR:\n${openText}\n\nMESAJ (${m.sender}): ${m.text}`, LOCAL_SCHEMA);
     if (process.env.BALTA_DEBUG) console.log('[AI-DEBUG]', m.text.slice(0, 40), '=>', JSON.stringify(raw));
@@ -349,6 +387,9 @@ async function analyzeLocal(groupJid, messages) {
       switch (it.tur) {
         case 'acil': {
           if (resolvedMsg) break; // "çözüldü" geçen mesaj yeni acil açmaz
+          // Model uydurmasın: mesajda gerçekten tehlike/aciliyet bildiren bir ifade olmalı
+          if (!DANGER.test(t) && !CRITICAL.test(t) && !/(acil|imdat|hemen gel|yeti[şs]in|tehlike)/u.test(t)) break;
+          if (u.emergencies_new.length > before.emergencies) break; // bir mesajdan en fazla bir acil
           if (konu.length < 4 || lc(konu) === lc(m.sender) || !/\s/.test(konu)) konu = titleFrom(m.text);
           if (open.some((e) => same(e.title, konu))) break; // zaten açık
           if (u.emergencies_new.some((e) => same(e.title, konu))) break;
@@ -390,7 +431,7 @@ async function analyzeLocal(groupJid, messages) {
       pushStock({ ...r, item: canon(r.item) });
     }
     // Tehlike bildiren ama model "acil" demediyse: yine de acil aç
-    if (DANGER.test(t) && !resolvedMsg && !u.emergencies_new.length && !open.some((e) => sameItem(e.title.split(/\s+/)[0], titleFrom(m.text).split(/\s+/)[0]))) {
+    if (DANGER.test(t) && !resolvedMsg && u.emergencies_new.length === before.emergencies && !open.some((e) => sameItem(e.title.split(/\s+/)[0], titleFrom(m.text).split(/\s+/)[0]))) {
       u.emergencies_new.push({ title: titleFrom(m.text), detail: `${m.sender}: ${m.text}`, severity: CRITICAL.test(t) ? 'kritik' : 'yuksek' });
     }
 
@@ -434,6 +475,24 @@ async function analyzeLocal(groupJid, messages) {
       const li = lastItems.get(groupJid)?.items.find((x) => same(x.item, b.item));
       if (li) li.stocked = true;
     }
+    // Yapılacak iş: model "gorev" dediyse ya da kalıp eşleşiyorsa (satın alma/stok olmayan mesajlarda)
+    const boughtOrBuy = u.to_buy.length > before.buy || u.bought.length > before.bought || u.stock_updates.length > before.stock;
+    const isDone = TODO_DONE.test(t);
+    if (!boughtOrBuy && !isDone && !resolvedMsg && !DANGER.test(t) && (TODO.test(t) && (items.some((it) => it.tur === 'gorev') || !items.length || items.every((it) => it.tur === 'gorev' || it.tur === 'durum')))) {
+      const text = todoText(m.text);
+      if (text.length >= 4 && !u.todos_new.some((x) => lc(x.text) === lc(text))) u.todos_new.push({ text, person: m.sender });
+      u.status_updates = u.status_updates.filter((x) => !x.detail?.endsWith(m.text)); // görev, durum değildir
+    }
+    // "kalıplar söküldü" -> açık görev "Kalıplar sökülsün" yapıldı
+    if (isDone && todosOpen.length) {
+      const words = sigWords(m.text);
+      for (const td of todosOpen) {
+        const tw = sigWords(td.text);
+        const hits = tw.filter((w) => words.some((x) => sameItem(x, w) || (x.length >= 4 && w.length >= 4 && x.slice(0, 4) === w.slice(0, 4)))).length;
+        if (hits >= Math.min(2, tw.length) && !u.todos_done.some((x) => x.id === td.id)) u.todos_done.push({ id: td.id, text: td.text, note: `${m.sender}: ${m.text}` });
+      }
+    }
+    lastText.set(groupJid, { ts: m.ts, text: m.text });
     // Kurallar: "çözüldü/tamir edildi" + açık acil durumun adı geçiyorsa (veya tek açık acil varsa) -> çözüldü
     if (resolvedMsg && open.length) {
       const words = t.split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
@@ -472,6 +531,8 @@ export function apply(groupJid, u) {
   for (const s of u.status_updates) { store.upsertStatus(groupJid, s); done.push(['durum', `${s.subject}: ${s.state}`]); }
   for (const s of u.stock_updates) { store.applyStock(s); done.push(['stok', `${s.item} (${s.change}${s.quantity != null ? ' ' + s.quantity : ''})`]); }
   for (const p of u.to_buy) { store.addToBuy(groupJid, p); done.push(['alinacak', `🛒 ${p.item}${p.quantity ? ' x' + p.quantity : ''}`]); }
+  for (const td of u.todos_new || []) { if (store.addTodo(groupJid, td)) done.push(['gorev', `📝 Yapılacak: ${td.text}`]); }
+  for (const td of u.todos_done || []) { store.setTodoDone(td.id, true, td.note); done.push(['gorev_yapildi', `☑ Yapıldı: ${td.text}`]); }
   for (const p of u.bought) { store.markBought(groupJid, p); done.push(['alindi', `✔ Alındı: ${p.item}`]); }
   if (u.summary) done.push(['ozet', u.summary]);
   for (const n of u.notes || []) done.push(['bilgi', n]);

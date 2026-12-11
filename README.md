@@ -1,4 +1,4 @@
-# 🪓 Balta
+# Balta Robotics · WhatsApp takip asistanı (FRC 10213)
 
 Seçili WhatsApp gruplarını okuyan, Pi üzerinde **ücretsiz çalışan yerel yapay zekâ** ile mesajları analiz edip şunları kayıt altına alan, Raspberry Pi üzerinde çalışan uygulama:
 
@@ -87,7 +87,7 @@ Pi'ye yapay zekâ veya WhatsApp kurulmaz, Pi'de mesaj tutulmaz.
    ```
 3. Pi yeniden başlayınca ekran tam ekran açılır. Bilgisayar kapalıysa bekler, açılınca kendiliğinden bağlanır.
 
-Ekranda: üstte saat ve "Dinliyor" durumu; Panel (acil / durum / stok), Alınacak ve Gruplar sekmeleri. Mesajlar ve Günlük sadece bilgisayardaki panelde.
+Ekranda: üstte saat ve "Dinliyor" durumu; Panel (acil / durum / stok), Alınacak, Yapılacaklar ve Gruplar sekmeleri. Mesajlar ve Günlük sadece bilgisayardaki panelde.
 Açık acil durum varsa üst şerit kırmızı yanıp söner. "Çözüldü" ve "Alındı" düğmeleri parmakla basılacak büyüklüktedir;
 yanlış dokunuşla bir şey silinmesin diye silme düğmeleri ekranda gizlidir (silme bilgisayardaki panelden yapılır).
 90 saniye dokunulmazsa ekran ana panele döner.
@@ -109,6 +109,16 @@ Gruba "acil" veya "durum" yazmanıza gerek yok; Balta anlamdan çıkarır:
 | "1 tane vida aldık" | ✔ Alındı + stoğa eklenir |
 | "2 rulo bant lazım" | 🛒 Alınacaklara eklenir |
 | "bunu stoğa ekle", "eldiveni listeye yaz" | Komut olarak uygulanır |
+| "yarın kalıplar sökülsün unutmayın", "Ali jeneratöre baksın" | ✅ Yapılacaklar listesine eklenir |
+| "kalıplar söküldü", "jeneratöre baktım" | ☑ İlgili iş "yapıldı" olarak işaretlenir |
+| "yapılacaklara ekle: depo temizlensin" | ✅ Yapılacaklara eklenir |
+
+**Yazım hatalarına tolerans:** "stoga eklensn", "3 tanew tornavda alindi", "yangin var", "kompresor calismiyo" gibi
+Türkçe karakter eksik veya harf hatalı yazılanlar düzeltilerek anlaşılır. Ürün adları da mevcut kayıtlarla benzerliğe göre
+eşleştirilir ("tornavda" → Tornavida, "cimento" → Çimento).
+
+**Yapılacaklar sekmesi** hem bilgisayardaki panelde hem Pi ekranında var. Bilgisayardan yeni iş yazılabilir;
+Pi ekranında büyük kutucuğa dokununca iş "yapıldı" olur.
 
 ## Bilgisayar kapalıyken olanlar
 
