@@ -3,14 +3,14 @@
 # Balta bilgisayarda çalışır; Pi açılınca o bilgisayardaki paneli dokunmatik ekranda tam ekran gösterir.
 # Pi'ye yapay zekâ veya WhatsApp KURULMAZ, Pi'de hiçbir mesaj tutulmaz.
 #
-# Kullanım:  bash ekran-kur.sh "http://192.168.1.161:8080/?ekran=1&anahtar=XXXX"
+# Kullanım:  bash ekran-kur.sh "http://<bilgisayarin-ip>:8080/?ekran=1&anahtar=XXXX"
 # (Adres, Windows'taki Balta kurulumunun sonunda yazdırılır.)
 set -e
 
 URL="$1"
 if [ -z "$URL" ]; then
   echo "Bilgisayardaki Balta kurulumunun verdiği ekran adresini yapıştırın"
-  echo "(örnek: http://192.168.1.161:8080/?ekran=1&anahtar=...):"
+  echo "(örnek: http://<bilgisayarin-ip>:8080/?ekran=1&anahtar=...):"
   read -r URL
 fi
 case "$URL" in http://*|https://*) ;; *) echo "HATA: adres http:// ile başlamalı"; exit 1 ;; esac

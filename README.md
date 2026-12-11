@@ -85,7 +85,7 @@ Pi'ye yapay zekâ veya WhatsApp kurulmaz, Pi'de mesaj tutulmaz.
    Anahtar `.env` içindeki `EKRAN_ANAHTARI` satırıdır; ekran bu sayede şifre sormadan açılır.
 2. `pi-ekran/ekran-kur.sh` dosyasını Pi'ye kopyalayın ve çalıştırın:
    ```bash
-   bash ekran-kur.sh "http://192.168.1.161:8080/?ekran=1&anahtar=..."
+   bash ekran-kur.sh "http://<bilgisayarin-ip>:8080/?ekran=1&anahtar=..."
    ```
 3. Pi yeniden başlayınca ekran tam ekran açılır. Bilgisayar kapalıysa bekler, açılınca kendiliğinden bağlanır.
 
