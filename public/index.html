@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balta</title>
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --line:#2c3038; --text:#e8e6e1; --muted:#9a9ca3;
+          --accent:#e0893a; --red:#e5484d; --green:#46a758; --yellow:#e2b93b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { margin:0; font-size:20px; letter-spacing:.5px; }
+  header h1 span { color:var(--accent); }
+  #wa { margin-left:auto; font-size:13px; color:var(--muted); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; background:var(--muted); }
+  nav { display:flex; gap:4px; padding:8px 18px; border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav button { background:none; border:0; color:var(--muted); padding:8px 12px; border-radius:6px; font:inherit; cursor:pointer; white-space:nowrap; }
+  nav button.on { background:var(--card); color:var(--text); }
+  main { padding:16px 18px; max-width:1200px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  section h2 { margin:0 0 10px; font-size:15px; display:flex; justify-content:space-between; align-items:center; }
+  .count { color:var(--muted); font-weight:400; font-size:13px; }
+  .row { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:0; }
+  .row .main { flex:1; min-width:0; }
+  .row .sub { color:var(--muted); font-size:13px; }
+  .tag { font-size:12px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .kritik { color:#fff; background:var(--red); border-color:var(--red); }
+  .yuksek { color:#1a1a1a; background:var(--accent); border-color:var(--accent); }
+  .orta { color:#1a1a1a; background:var(--yellow); border-color:var(--yellow); }
+  .em { border-left:3px solid var(--red); padding-left:10px; }
+  .empty { color:var(--muted); font-size:14px; padding:6px 0; }
+  .btn { background:#2a2e36; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 9px; font:inherit; font-size:13px; cursor:pointer; }
+  .btn:hover { border-color:var(--accent); }
+  .x { background:none; border:0; color:var(--muted); cursor:pointer; font-size:16px; }
+  .done .main { color:var(--muted); text-decoration:line-through; }
+  .qty { font-variant-numeric:tabular-nums; font-weight:600; }
+  .zero { color:var(--red); }
+  label.grp { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line); cursor:pointer; }
+  label.grp input { width:18px; height:18px; accent-color:var(--accent); }
+  #qrbox { text-align:center; padding:20px; }
+  #qrbox img { background:#fff; padding:10px; border-radius:8px; max-width:280px; width:100%; }
+  .code { font-size:28px; letter-spacing:4px; font-weight:700; color:var(--accent); }
+  .hidden { display:none; }
+  .owner { border-color:var(--accent); margin-bottom:14px; }
+  .pin { background:#111; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:18px; width:140px; letter-spacing:4px; }
+  .err { color:var(--red); font-size:13px; }
+  time { color:var(--muted); font-size:12px; white-space:nowrap; }
+  nav .s, #wa .short { display:none; }
+  .badge { display:inline-block; min-width:20px; padding:0 6px; margin-left:6px; border-radius:99px; background:var(--line); color:var(--text); font-size:12px; font-weight:700; text-align:center; }
+  .badge.red { background:var(--red); color:#fff; }
+  .badge:empty { display:none; }
+
+  /* Dokunmatik ekranlar: parmakla rahat basılacak büyüklükte düğmeler */
+  @media (pointer: coarse) {
+    .btn { min-height:40px; padding:8px 14px; font-size:15px; }
+    .x { min-width:40px; min-height:40px; font-size:22px; }
+    nav button { min-height:44px; padding:10px 16px; }
+    label.grp { min-height:48px; }
+    label.grp input { width:26px; height:26px; }
+  }
+
+  /* ===== Ekran modu (?ekran=1): Raspberry Pi'nin küçük dokunmatik ekranı, tam ekran ===== */
+  body.kiosk { height:100vh; overflow:hidden; display:flex; flex-direction:column; cursor:none; user-select:none; -webkit-user-select:none;
+               overscroll-behavior:none; touch-action:pan-y; font-size:16px; -webkit-tap-highlight-color:transparent; }
+  body.kiosk header { padding:0 10px; height:46px; flex:none; gap:8px; }
+  body.kiosk header h1 { font-size:18px; }
+  body.kiosk #wa { font-size:14px; }
+  body.kiosk #wa .long { display:none; }
+  body.kiosk #wa .short { display:inline; }
+  body.kiosk #clock { font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; margin-left:10px; }
+  body.kiosk nav { flex:none; padding:4px 6px; gap:4px; overflow:hidden; }
+  body.kiosk nav button { flex:1; min-height:48px; padding:6px 4px; font-size:16px; font-weight:600; border:1px solid var(--line); border-radius:8px; }
+  body.kiosk nav button.on { background:var(--accent); color:#1a1a1a; border-color:var(--accent); }
+  body.kiosk nav button.on .badge { background:#1a1a1a; color:#fff; }
+  /* Pi ekranında sadece Panel, Alınacak ve Gruplar: mesajlar ve günlük bilgisayardan izlenir */
+  body.kiosk nav button[data-t="mesaj"], body.kiosk nav button[data-t="gunluk"] { display:none; }
+  body.kiosk nav .l { display:none; }
+  body.kiosk nav .s { display:inline; }
+  body.kiosk main { flex:1; min-height:0; padding:6px; max-width:none; width:100%; margin:0; overflow-y:auto; }
+  body.kiosk main > div:not(.hidden) { height:100%; }
+  body.kiosk main > div > section { height:100%; overflow-y:auto; }
+  body.kiosk .grid { gap:6px; grid-template-columns:1.2fr 1fr 1fr; height:100%; }
+  body.kiosk .grid > section { min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  body.kiosk [data-p="alim"].grid { grid-template-columns:1fr 1fr; }
+  body.kiosk section { padding:8px 10px; border-radius:8px; }
+  body.kiosk section h2 { font-size:16px; margin-bottom:4px; position:sticky; top:-8px; background:var(--card); padding:4px 0; z-index:1; }
+  body.kiosk .row { padding:8px 0; gap:8px; align-items:center; }
+  body.kiosk .row .sub { font-size:13px; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }
+  body.kiosk .qty { font-size:18px; }
+  body.kiosk .btn { min-height:44px; padding:8px 12px; font-size:15px; }
+  body.kiosk .x { min-width:44px; min-height:44px; font-size:24px; }
+  body.kiosk details summary { min-height:40px; line-height:40px; }
+  body.kiosk::-webkit-scrollbar, body.kiosk *::-webkit-scrollbar { width:6px; }
+  body.kiosk *::-webkit-scrollbar-thumb { background:var(--line); border-radius:3px; }
+  /* Açık acil varsa: üstte yanıp sönen kırmızı şerit */
+  body.kiosk.alarm header { background:var(--red); animation:alarm 1.2s ease-in-out infinite; }
+  body.kiosk.alarm header h1 span, body.kiosk.alarm #wa, body.kiosk.alarm #clock { color:#fff; }
+  @keyframes alarm { 50% { background:#7a1d20; } }
+  body.kiosk .x { display:none; }  /* yanlış dokunuşla silinmesin; silme bilgisayardan */
+  body.kiosk #acil .em { flex-wrap:wrap; }
+  body.kiosk #acil .em .main { flex-basis:100%; }
+  body.kiosk #acil .em .btn { margin-left:auto; background:var(--green); color:#fff; border-color:var(--green); font-weight:700; }
+  body.kiosk #acil .em { background:rgba(229,72,77,.12); border-radius:6px; padding:8px; margin-top:6px; border-top:0; }
+  /* Dikey ekran (ör. 720×1280): sütunlar alt alta */
+  @media (orientation: portrait) {
+    body.kiosk .grid, body.kiosk [data-p="alim"].grid { grid-template-columns:1fr; grid-template-rows:auto auto auto; height:auto; }
+    body.kiosk main > div:not(.hidden) { height:auto; }
+    body.kiosk .grid > section { max-height:none; }
+  }
+  /* Çok kısa ekranlar (≤ 480 px yükseklik): başlığı daha da küçült */
+  @media (max-height: 500px) {
+    body.kiosk header { height:40px; }
+    body.kiosk nav button { min-height:44px; font-size:15px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🪓 <span>Balta</span></h1>
+  <div id="wa"><span class="dot"></span>…</div>
+  <div id="clock"></div>
+</header>
+<nav id="tabs">
+  <button data-t="panel" class="on"><span class="l">Panel</span><span class="s">Panel</span><span class="badge red" id="b-acil"></span></button>
+  <button data-t="alim"><span class="l">Alınacak / Alınan</span><span class="s">🛒 Alınacak</span><span class="badge" id="b-alim"></span></button>
+  <button data-t="gunluk"><span class="l">Günlük</span><span class="s">Günlük</span></button>
+  <button data-t="mesaj"><span class="l">Mesajlar</span><span class="s">Mesajlar</span></button>
+  <button data-t="gruplar"><span class="l">Gruplar</span><span class="s">Gruplar</span></button>
+</nav>
+<main>
+  <div id="qrbox" class="hidden"></div>
+  <section id="ownersetup" class="hidden owner"></section>
+  <section id="owner" class="hidden owner"></section>
+
+  <div data-p="panel" class="grid">
+    <section id="acil"></section>
+    <section id="durum"></section>
+    <section id="stok"></section>
+  </div>
+  <div data-p="alim" class="grid hidden">
+    <section id="alinacak"></section>
+    <section id="alinan"></section>
+  </div>
+  <div data-p="gunluk" class="hidden"><section id="log"></section></div>
+  <div data-p="mesaj" class="hidden"><section id="msgs"></section></div>
+  <div data-p="gruplar" class="hidden"><section id="groups"></section></div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago = (ts) => {
+  if (!ts) return '';
+  const d = (Date.now() - ts) / 1000;
+  if (d < 60) return 'az önce';
+  if (d < 3600) return Math.floor(d / 60) + ' dk önce';
+  if (d < 86400) return Math.floor(d / 3600) + ' sa önce';
+  return new Date(ts).toLocaleString('tr-TR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+};
+const api = (url, method = 'POST', body) =>
+  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(load);
+const empty = (t) => `<div class="empty">${t}</div>`;
+const head = (title, n, extra = '') => `<h2>${title} <span class="count">${n ?? ''} ${extra}</span></h2>`;
+
+const KIOSK = new URLSearchParams(location.search).has('ekran');
+if (KIOSK) document.body.classList.add('kiosk');
+const showTab = (t) => {
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.t === t));
+  document.querySelectorAll('[data-p]').forEach((p) => p.classList.toggle('hidden', p.dataset.p !== t));
+};
+document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));
+
+// Ekran modunda: saat, ve 90 sn dokunulmazsa ana panele dön
+if (KIOSK) {
+  const tick = () => { $('#clock').textContent = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }); };
+  tick(); setInterval(tick, 10_000);
+  let idle;
+  const touched = () => { clearTimeout(idle); idle = setTimeout(() => { showTab('panel'); document.querySelectorAll('main section').forEach((s) => s.scrollTop = 0); }, 90_000); };
+  ['pointerdown', 'touchstart', 'scroll'].forEach((e) => addEventListener(e, touched, { passive: true, capture: true }));
+  touched();
+  addEventListener('contextmenu', (e) => e.preventDefault()); // uzun basınca menü çıkmasın
+}
+
+const WA = { bagli: ['var(--green)', 'WhatsApp bağlı'], qr_bekleniyor: ['var(--yellow)', 'QR okutulmayı bekliyor'],
+  yeniden_baglaniyor: ['var(--yellow)', 'Yeniden bağlanıyor'], cikis_yapildi: ['var(--red)', 'Oturum kapandı'],
+  baslatiliyor: ['var(--muted)', 'Başlatılıyor'] };
+
+function render(s) {
+  const [c, t] = WA[s.wa.status] || ['var(--muted)', s.wa.status];
+  const listening = s.wa.status === 'bagli' && s.ownerReady;
+  $('#wa').innerHTML = `<span class="dot" style="background:${c}"></span><span class="long">${t}</span>` +
+    (listening ? `<span class="long"> · <b style="color:#3ecf8e">🎧 Dinliyor</b> <span title="Gruba yazılan her mesaj geldiği anda yapay zekâ ile işlenir">— ${s.live?.pending ? s.live.pending + ' mesaj işleniyor…' : 'mesajlar anında işlenir'}</span></span>` +
+      `<span class="short"><b style="color:#3ecf8e">🎧 Dinliyor</b>${s.live?.pending ? ' · ' + s.live.pending + ' işleniyor…' : ''}</span>`
+      : `<span class="short">${t}</span>`);
+  $('#b-acil').textContent = s.emergencies.length || '';
+  $('#b-alim').textContent = s.purchases.filter((p) => p.status === 'alinacak').length || '';
+  document.body.classList.toggle('alarm', s.emergencies.length > 0);
+
+  const qb = $('#qrbox');
+  if (s.wa.qr) {
+    qb.classList.remove('hidden');
+    qb.innerHTML = `<p>Hesap sahibinin telefonunda: <b>WhatsApp → Ayarlar → Bağlı cihazlar → Cihaz bağla</b> ve bu kodu okutun.</p>
+      <img src="${s.wa.qr}" alt="QR">` + (s.wa.pairingCode ? `<p>veya “Telefon numarasıyla bağla” kodu:</p><div class="code">${esc(s.wa.pairingCode)}</div>` : '');
+  } else qb.classList.add('hidden');
+
+  $('#acil').innerHTML = head('🚨 Aktif acil durumlar', s.emergencies.length) + (s.emergencies.length
+    ? s.emergencies.map((e) => `<div class="row em"><div class="main"><b>${esc(e.title)}</b>
+        <div class="sub">${esc(e.detail)}</div><div class="sub">${esc(e.group_name)} · ${ago(e.created_at)}</div></div>
+        <span class="tag ${e.severity}">${e.severity}</span>
+        <button class="btn" onclick="api('/api/emergencies/${e.id}/resolve')">Çözüldü</button></div>`).join('')
+    : empty('Açık acil durum yok 👍'))
+    + (s.closedEmergencies.length ? `<details style="margin-top:8px"><summary class="sub">Çözülenler (${s.closedEmergencies.length})</summary>` +
+      s.closedEmergencies.map((e) => `<div class="row done"><div class="main">${esc(e.title)}<div class="sub">${esc(e.resolve_note)} · ${ago(e.resolved_at)}</div></div></div>`).join('') + '</details>' : '');
+
+  $('#durum').innerHTML = head('📋 Durumlar', s.statuses.length) + (s.statuses.length
+    ? s.statuses.map((x) => `<div class="row"><div class="main"><b>${esc(x.subject)}</b> — ${esc(x.state)}
+        <div class="sub">${esc(x.detail)}</div><div class="sub">${esc(x.group_name)} · ${ago(x.updated_at)}</div></div>
+        <button class="x" title="Sil" onclick="confirm('Silinsin mi?') && api('/api/statuses/${x.id}','DELETE')">×</button></div>`).join('')
+    : empty('Henüz durum kaydı yok'));
+
+  $('#stok').innerHTML = head('📦 Stok', s.stock.length) + (s.stock.length
+    ? s.stock.map((x) => `<div class="row"><div class="main">${esc(x.item)}<div class="sub">${esc(x.note)} ${ago(x.updated_at)}</div></div>
+        <span class="qty ${x.quantity === 0 ? 'zero' : ''}">${x.quantity === 0 ? 'BİTTİ' : (x.quantity ?? '?') + ' ' + esc(x.unit || '')}</span>
+        <button class="x" title="Sil" onclick="confirm('Silinsin mi?') && api('/api/stock/${x.id}','DELETE')">×</button></div>`).join('')
+    : empty('Henüz stok kaydı yok'));
+
+  const toBuy = s.purchases.filter((p) => p.status === 'alinacak');
+  const bought = s.purchases.filter((p) => p.status === 'alindi');
+  const pRow = (p, done) => `<div class="row ${done ? 'done' : ''}"><div class="main">${esc(p.item)} ${p.quantity ? '<span class="tag">' + esc(p.quantity) + '</span>' : ''}
+      <div class="sub">${esc(p.person || '')} ${esc(p.note || '')} · ${ago(done ? p.done_at : p.created_at)}</div></div>
+      <button class="btn" onclick="api('/api/purchases/${p.id}/status','POST',{status:'${done ? 'alinacak' : 'alindi'}'})">${done ? 'Geri al' : 'Alındı'}</button>
+      <button class="x" title="Sil" onclick="confirm('Silinsin mi?') && api('/api/purchases/${p.id}','DELETE')">×</button></div>`;
+  $('#alinacak').innerHTML = head('🛒 Alınacaklar', toBuy.length) + (toBuy.map((p) => pRow(p, false)).join('') || empty('Liste boş'));
+  $('#alinan').innerHTML = head('✔ Alınanlar', bought.length) + (bought.map((p) => pRow(p, true)).join('') || empty('Henüz yok'));
+
+  $('#log').innerHTML = head('Balta günlüğü', '', '') +
+    (s.log.map((l) => `<div class="row"><div class="main">${esc(l.text)}<div class="sub">${esc(l.group_name)}</div></div><time>${ago(l.ts)}</time></div>`).join('') || empty('Henüz kayıt yok'));
+
+  $('#msgs').innerHTML = head('Son mesajlar (seçili gruplar)', s.messages.length) +
+    (s.messages.map((m) => `<div class="row"><div class="main"><b>${esc(m.sender)}</b>: ${esc(m.text)}
+      <div class="sub">${esc(m.group_name)} ${m.processed ? '' : '· <i>analiz bekliyor</i>'}</div></div><time>${ago(m.ts)}</time></div>`).join('') || empty('Henüz mesaj yok'));
+
+  $('#groups').innerHTML = head('Takip edilen gruplar', s.groups.filter((g) => g.selected).length + ' / ' + s.groups.length,
+      '<button class="btn" onclick="ownerOpen()">🔒 Hesap sahibi izinleri</button>') +
+    '<p class="sub">Burada sadece <b>hesap sahibinin izin verdiği</b> gruplar görünür. Özel sohbetler hiçbir şekilde okunmaz. İşareti kaldırırsanız o grup geçici olarak durdurulur.</p>' +
+    (s.groups.map((g) => `<label class="grp"><input type="checkbox" ${g.selected ? 'checked' : ''}
+      onchange="api('/api/groups/${encodeURIComponent(g.jid)}/select','POST',{selected:this.checked})">${esc(g.name)}</label>`).join('') || empty('Hesap sahibi henüz hiçbir gruba izin vermedi.'));
+
+  // İlk kurulum: WhatsApp bağlandı ama hesap sahibi PIN belirlemedi
+  const ob = $('#ownersetup');
+  if (s.wa.status === 'bagli' && !s.ownerReady) {
+    if (ob.classList.contains('hidden')) {
+      ob.classList.remove('hidden');
+      ob.innerHTML = `<h2>🔒 Hesap sahibi kurulumu</h2>
+        <p>Bu adımı <b>WhatsApp hesabının sahibi</b> yapmalıdır. Balta'nın hangi gruplara girebileceğine sadece siz karar vereceksiniz.
+        <b>Özel sohbetleriniz hiçbir şekilde okunmaz</b>, Balta mesaj da göndermez.</p>
+        <p>Kendinize 4-8 haneli bir PIN belirleyin (izinleri değiştirmek için bu PIN istenecek):</p>
+        <input id="newpin" type="password" inputmode="numeric" maxlength="8" class="pin">
+        <button class="btn" onclick="ownerSetup()">PIN'i kaydet ve grupları seç</button> <span id="setuperr" class="err"></span>`;
+    }
+  } else ob.classList.add('hidden');
+}
+
+// ---------- Hesap sahibi ekranı (PIN sadece bu sayfanın belleğinde tutulur) ----------
+let ownerPin = null;
+const ownerPost = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: ownerPin, ...body }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Hata');
+  return j;
+};
+async function ownerSetup() {
+  const pin = $('#newpin').value.trim();
+  const r = await fetch('/api/owner/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) });
+  const j = await r.json();
+  if (!r.ok) { $('#setuperr').textContent = j.error; return; }
+  $('#ownersetup').classList.add('hidden');
+  ownerPin = pin;
+  ownerShow();
+}
+function ownerOpen() {
+  const pin = prompt('Hesap sahibi PIN\'i:');
+  if (!pin) return;
+  ownerPin = pin;
+  ownerShow();
+}
+async function ownerShow() {
+  const box = $('#owner');
+  try {
+    const { groups } = await ownerPost('/api/owner/groups');
+    box.classList.remove('hidden');
+    box.innerHTML = `<h2>🔒 Hesap sahibi: Balta hangi gruplara girebilir? <button class="btn" onclick="ownerClose()">Kilitle ve kapat</button></h2>
+      <p class="sub">Sadece işaretlediğiniz grupların mesajları okunur. İşareti kaldırdığınız grubun kayıtlı ham mesajları da silinir.
+      Özel sohbetler listede bile yoktur ve hiçbir zaman okunmaz. Balta'yı tamamen kaldırmak için telefonunuzdan
+      <b>WhatsApp → Bağlı cihazlar → Balta → Çıkış yap</b> yeterlidir; bu durumda tüm izinler silinir.</p>` +
+      (groups.map((g) => `<label class="grp"><input type="checkbox" ${g.allowed ? 'checked' : ''}
+        onchange="ownerAllow('${encodeURIComponent(g.jid)}', this.checked)">${esc(g.name)}</label>`).join('') || empty('Bu hesap hiçbir grupta değil.'));
+    box.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { alert(e.message); ownerPin = null; }
+}
+async function ownerAllow(jid, allowed) {
+  try { await ownerPost('/api/owner/allow', { jid: decodeURIComponent(jid), allowed }); load(); }
+  catch (e) { alert(e.message); ownerShow(); }
+}
+function ownerClose() { ownerPin = null; $('#owner').classList.add('hidden'); $('#owner').innerHTML = ''; }
+
+async function load() {
+  try { render(await (await fetch('/api/state')).json()); } catch (e) { console.error(e); }
+}
+load();
+setInterval(load, 3000);
+</script>
+</body>
+</html>

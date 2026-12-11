@@ -1,0 +1,22 @@
+{
+  "name": "balta",
+  "version": "1.0.0",
+  "description": "Balta - WhatsApp grup takip asistani",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "baileys": "^7.2.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
